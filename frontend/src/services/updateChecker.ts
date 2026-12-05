@@ -13,10 +13,10 @@ export async function checkForUpdates() {
 
   const latest = await response.json();
 
-  const currentVersion = "1.0.34";
+  const currentVersion = "1.1.0";
 
   if (latest.version !== currentVersion) {
-      return latest;
+    return latest;
   }
 
   return null;

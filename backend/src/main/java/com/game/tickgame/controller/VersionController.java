@@ -14,7 +14,7 @@ public class VersionController {
     public Map<String, String> getVersion() {
         return Map.of(
                 "version", "1.0.34",
-                "apkUrl", "https://drive.google.com/uc?export=download&id=1chN_kdRU6mo4ZR3-jhHGDi822aZBIGSt"
+                "apkUrl", "https://play.google.com/store/apps/details?id=com.yuvina.app"
         );
     }
 }

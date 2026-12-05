@@ -123,3 +123,40 @@ To compile, package, and deploy all services (Nginx frontend, Spring Boot backen
    ```
 2. Once initialization completes, open:
    `http://localhost` (port 80) to play.
+
+---
+
+## Google Play Store Release (Android / Capacitor)
+
+### 1. Create an Upload Keystore (One-Time Setup)
+
+From `frontend/android/`:
+
+```powershell
+keytool -genkey -v -keystore app/fivecards-upload.jks -keyalg RSA -keysize 2048 -validity 10000 -alias fivecards
+```
+
+Copy `frontend/android/keystore.properties.example` to `frontend/android/keystore.properties` and fill in your keystore path (`fivecards-upload.jks` relative to `app/`), alias, and passwords. (`*.jks`, `*.keystore`, and `keystore.properties` are gitignored.)
+
+### 2. Build & Sync the Android Bundle
+
+Before every release, increment `versionCode` and update `versionName` in `frontend/android/app/build.gradle` (matching `frontend/src/services/updateChecker.ts` and `backend/.../VersionController.java`), then run:
+
+```powershell
+cd frontend
+npm install
+npm run build
+npx cap sync android
+cd android
+./gradlew bundleRelease
+```
+
+### 3. Upload to Google Play Console
+
+1. Upload the generated App Bundle at:
+   `frontend/android/app/build/outputs/bundle/release/app-release.aab`
+2. Set the **Privacy Policy URL** in Play Console to:
+   `https://fivecards.onrender.com/privacy.html`
+3. In **Data Safety**, declare **App Activity / User IDs** (player ID, display name, match stats synced with the backend) and **Audio** (optional WebRTC voice chat via `RECORD_AUDIO`).
+4. Test on a physical Android device via the Internal Testing track before promoting to Production.
+

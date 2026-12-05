@@ -32,7 +32,7 @@ export interface OfflineSettings {
   maxRounds: number;
 }
 
-type View = 'main' | 'offline' | 'online-choice' | 'online-join' | 'online-create' | 'settings' | 'stats' | 'daily' | 'shop' | 'rules' | 'edit-profile' | 'history' | 'multiplayer';
+type View = 'main' | 'offline' | 'online-choice' | 'online-join' | 'online-create' | 'settings' | 'stats' | 'daily' | 'shop' | 'rules' | 'privacy' | 'edit-profile' | 'history' | 'multiplayer';
 
 interface ShopItem {
   id: string;
@@ -305,6 +305,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         ) {
           navigate('main');
           return true;
+        } else if (view === 'privacy') {
+          navigate('settings');
+          return true;
         } else if (view === 'online-create' || view === 'online-join') {
           navigate('multiplayer');
           return true;
@@ -386,7 +389,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       <div className="mm-orb mm-orb-3" />
 
       {/* Global Top-Right Coins Display */}
-      {view !== 'daily' && view !== 'shop' && view !== 'settings' && view !== 'stats' && view !== 'history' && view !== 'rules' && view !== 'edit-profile' && !(view === 'main' && activeTab === 'me') && (
+      {view !== 'daily' && view !== 'shop' && view !== 'settings' && view !== 'stats' && view !== 'history' && view !== 'rules' && view !== 'privacy' && view !== 'edit-profile' && !(view === 'main' && activeTab === 'me') && (
         <div className="mm-global-coins">
           <div className="daily-coins-pill" style={{ background: 'rgba(251,191,36,0.08)' }}>
             <span>🪙</span>
@@ -788,11 +791,53 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 </div>
                 <button className="mm-mini-btn" onClick={onShowTutorial}>Show Guide</button>
               </div>
+              <div className="mm-setting-row">
+                <div className="mm-setting-info">
+                  <span className="mm-setting-name">🔒 Privacy Policy</span>
+                  <span className="mm-setting-hint">Data &amp; permissions info</span>
+                </div>
+                <button className="mm-mini-btn" onClick={() => navigate('privacy')}>View</button>
+              </div>
             </div>
 
             <button className="mm-cta-btn" style={{ marginTop: '24px' }} onClick={handleSaveSettings}>
               Save Settings ✓
             </button>
+          </div>
+        )}
+
+        {/* ── PRIVACY POLICY ──────────────────────────── */}
+        {view === 'privacy' && (
+          <div className="mm-rules-panel glass-panel" style={{ width: 'min(600px, 96vw)', maxHeight: 'calc(100vh - 40px)', flex: 'none', margin: 'auto' }}>
+            <button className="mm-back-btn" onClick={() => navigate('settings')} style={{ marginBottom: '16px' }}>← Back</button>
+            <h3 className="mm-rules-title">🔒 Privacy Policy</h3>
+            <div className="mm-rules-scroll">
+              <div className="mm-rule-block">
+                <h4>Player Data &amp; Stats Sync</h4>
+                <p>A generated player ID, your chosen display name, and match statistics are stored locally and synced over HTTPS with our server to support multiplayer and stats persistence.</p>
+              </div>
+              <div className="mm-rule-block">
+                <h4>Microphone (Optional Voice Chat)</h4>
+                <p>Microphone permission is only used when you join live peer-to-peer WebRTC voice chat in a multiplayer room. Audio is never recorded or stored on our servers.</p>
+              </div>
+              <div className="mm-rule-block">
+                <h4>Notifications &amp; Storage</h4>
+                <p>Local reminder notifications are optional. You can clear all local data anytime by clearing app storage or uninstalling Five Cards.</p>
+              </div>
+              <div className="mm-rule-block">
+                <h4>Full Policy</h4>
+                <p>
+                  <a
+                    href="https://fivecards.onrender.com/privacy.html"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{ color: 'var(--color-cyan)', textDecoration: 'underline' }}
+                  >
+                    https://fivecards.onrender.com/privacy.html
+                  </a>
+                </p>
+              </div>
+            </div>
           </div>
         )}
 

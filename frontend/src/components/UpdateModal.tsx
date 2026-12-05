@@ -5,6 +5,8 @@ type Props = {
   apkUrl: string;
 };
 
+const PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=com.yuvina.app";
+
 export default function UpdateModal({
   version,
   apkUrl
@@ -12,6 +14,10 @@ export default function UpdateModal({
   const [dismissed, setDismissed] = useState(false);
 
   if (dismissed) return null;
+
+  const updateUrl = apkUrl && apkUrl.includes("play.google.com")
+    ? apkUrl
+    : PLAY_STORE_URL;
 
   return (
     <div className="modal-overlay" style={{ zIndex: 10000 }}>
@@ -102,9 +108,9 @@ export default function UpdateModal({
               padding: "14px 28px",
               justifyContent: "center"
             }}
-            onClick={() => window.open(apkUrl, "_blank")}
+            onClick={() => window.open(updateUrl, "_blank", "noopener,noreferrer")}
           >
-            Download Update 📥
+            Update on Play Store 📥
           </button>
           
           <button

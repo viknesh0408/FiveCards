@@ -10192,4 +10192,17 @@ select {
   }
 }
 
+/* Layout & style containment for smoother Android WebView scrolling */
+.mm-me-menu-item,
+.mm-action-btn,
+.player-result-row,
+.scoreboard-row {
+  contain: layout style;
+}
+
+.game-card.selected,
+.game-card:active {
+  will-change: transform;
+}
+
 

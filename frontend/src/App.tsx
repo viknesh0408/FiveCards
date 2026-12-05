@@ -1,24 +1,59 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { useWebSocket } from './hooks/useWebSocket';
 import { MainMenu } from './components/MainMenu';
 import type { OfflineSettings } from './components/MainMenu';
-import { GameTable } from './components/GameTable';
-import { RoundResultModal } from './components/RoundResultModal';
-import { GameOverModal } from './components/GameOverModal';
-import { InactivityKickModal } from './components/InactivityKickModal';
 import { soundEffects } from './utils/soundEffects';
 
 import { checkForUpdates } from "./services/updateChecker";
-import UpdateModal from "./components/UpdateModal";
-import { TutorialModal } from "./components/TutorialModal";
 import { initPersistentStorage, savePersistentItem } from "./utils/persistentStorage";
 import { setupLocalNotifications } from "./utils/localNotifications";
-import { getLocalStats, saveLocalStats } from './utils/statsSystem';
+import { getLocalStats, saveLocalStats, getMatchHistory } from './utils/statsSystem';
 import { pullAndMergeStats } from './services/statsSync';
-import { getMatchHistory } from './utils/statsSystem';
 import type { UpdateInfo } from './utils/gameHelpers';
 import { Haptics } from '@capacitor/haptics';
 import { App as CapacitorApp } from '@capacitor/app';
+
+const GameTable = lazy(() => import('./components/GameTable').then(m => ({ default: m.GameTable })));
+const RoundResultModal = lazy(() => import('./components/RoundResultModal').then(m => ({ default: m.RoundResultModal })));
+const GameOverModal = lazy(() => import('./components/GameOverModal').then(m => ({ default: m.GameOverModal })));
+const InactivityKickModal = lazy(() => import('./components/InactivityKickModal').then(m => ({ default: m.InactivityKickModal })));
+const UpdateModal = lazy(() => import('./components/UpdateModal'));
+const TutorialModal = lazy(() => import('./components/TutorialModal').then(m => ({ default: m.TutorialModal })));
+
+interface ConfirmModalProps {
+  title: string;
+  message: string;
+  confirmLabel: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}
+
+const ConfirmModal: React.FC<ConfirmModalProps> = ({ title, message, confirmLabel, onCancel, onConfirm }) => (
+  <div className="modal-overlay" onClick={onCancel}>
+    <div className="modal-content glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '320px', textAlign: 'center', padding: '24px' }}>
+      <h2 style={{ marginBottom: '16px', fontSize: '1.4rem' }}>{title}</h2>
+      <p style={{ marginBottom: '24px', color: 'var(--color-text-muted)', fontSize: '1rem' }}>
+        {message}
+      </p>
+      <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
+        <button
+          className="btn-secondary"
+          onClick={onCancel}
+          style={{ flex: 1, padding: '14px 20px', fontSize: '1rem' }}
+        >
+          Cancel
+        </button>
+        <button
+          className="btn-danger"
+          onClick={onConfirm}
+          style={{ flex: 1, padding: '14px 20px', fontSize: '1rem' }}
+        >
+          {confirmLabel}
+        </button>
+      </div>
+    </div>
+  </div>
+);
 
 export const App: React.FC = () => {
   const [screen, setScreen] = useState<'menu' | 'table'>('menu');
@@ -724,7 +759,8 @@ export const App: React.FC = () => {
               </div>
             </div>
           )}
-          <GameTable
+          <Suspense fallback={null}>
+            <GameTable
             gameState={gameState}
             currentPlayerId={playerId}
             isSpectator={isSpectator}
@@ -764,88 +800,57 @@ export const App: React.FC = () => {
               onMainMenu={handleLeave}
             />
           )}
+          </Suspense>
         </>
       )}
 
-      {/* Inactivity Warning Modal */}
-      <InactivityKickModal isOpen={isKicked} onClose={() => setIsKicked(false)} />
+      <Suspense fallback={null}>
+        {/* Inactivity Warning Modal */}
+        <InactivityKickModal isOpen={isKicked} onClose={() => setIsKicked(false)} />
 
-      {update && (
-        <UpdateModal
-          version={update.version}
-          apkUrl={update.apkUrl}
+        {update && (
+          <UpdateModal
+            version={update.version}
+            apkUrl={update.apkUrl}
+          />
+        )}
+
+        {/* Onboarding Tutorial Modal */}
+        <TutorialModal
+          isOpen={showTutorial}
+          onClose={() => {
+            savePersistentItem('hasSeenTutorial', 'true');
+            setShowTutorial(false);
+          }}
         />
-      )}
-
-      {/* Onboarding Tutorial Modal */}
-      <TutorialModal
-        isOpen={showTutorial}
-        onClose={() => {
-          savePersistentItem('hasSeenTutorial', 'true');
-          setShowTutorial(false);
-        }}
-      />
+      </Suspense>
 
       {/* Back Button Leave Confirmation Modal */}
       {showAppLeaveConfirm && (
-        <div className="modal-overlay" onClick={() => setShowAppLeaveConfirm(false)}>
-          <div className="modal-content glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '320px', textAlign: 'center', padding: '24px' }}>
-            <h2 style={{ marginBottom: '16px', fontSize: '1.4rem' }}>Leave Game?</h2>
-            <p style={{ marginBottom: '24px', color: 'var(--color-text-muted)', fontSize: '1rem' }}>
-              Are you sure you want to leave the game? Your current progress will be lost.
-            </p>
-            <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
-              <button
-                className="btn-secondary"
-                onClick={() => setShowAppLeaveConfirm(false)}
-                style={{ flex: 1, padding: '14px 20px', fontSize: '1rem' }}
-              >
-                Cancel
-              </button>
-              <button
-                className="btn-danger"
-                onClick={() => {
-                  setShowAppLeaveConfirm(false);
-                  handleLeave();
-                }}
-                style={{ flex: 1, padding: '14px 20px', fontSize: '1rem' }}
-              >
-                Leave
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmModal
+          title="Leave Game?"
+          message="Are you sure you want to leave the game? Your current progress will be lost."
+          confirmLabel="Leave"
+          onCancel={() => setShowAppLeaveConfirm(false)}
+          onConfirm={() => {
+            setShowAppLeaveConfirm(false);
+            handleLeave();
+          }}
+        />
       )}
 
       {/* Back Button Exit Application Confirmation Modal */}
       {showExitConfirm && (
-        <div className="modal-overlay" onClick={() => setShowExitConfirm(false)}>
-          <div className="modal-content glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '320px', textAlign: 'center', padding: '24px' }}>
-            <h2 style={{ marginBottom: '16px', fontSize: '1.4rem' }}>Exit Game?</h2>
-            <p style={{ marginBottom: '24px', color: 'var(--color-text-muted)', fontSize: '1rem' }}>
-              Are you sure you want to exit the game?
-            </p>
-            <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
-              <button
-                className="btn-secondary"
-                onClick={() => setShowExitConfirm(false)}
-                style={{ flex: 1, padding: '14px 20px', fontSize: '1rem' }}
-              >
-                Cancel
-              </button>
-              <button
-                className="btn-danger"
-                onClick={() => {
-                  setShowExitConfirm(false);
-                  CapacitorApp.exitApp();
-                }}
-                style={{ flex: 1, padding: '14px 20px', fontSize: '1rem' }}
-              >
-                Exit
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmModal
+          title="Exit Game?"
+          message="Are you sure you want to exit the game?"
+          confirmLabel="Exit"
+          onCancel={() => setShowExitConfirm(false)}
+          onConfirm={() => {
+            setShowExitConfirm(false);
+            CapacitorApp.exitApp();
+          }}
+        />
       )}
     </div>
   );

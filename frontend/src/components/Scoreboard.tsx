@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import type { SanitizedGame } from '../hooks/useWebSocket';
 import { AvatarImage } from './AvatarImage';
 
@@ -8,27 +8,35 @@ interface ScoreboardProps {
   onClose?: () => void;
 }
 
-export const Scoreboard: React.FC<ScoreboardProps> = ({ gameState, currentPlayerId, onClose }) => {
-  const { players, currentRound } = gameState;
-  if (!players) return null;
+const BOT_AVATARS = ['panda', 'fox', 'cat', 'alien', 'monkey', 'unicorn', 'dragon'];
 
-  // Sort players by total score ascending (best score first)
-  const sortedPlayers = [...players].sort((a, b) => a.totalScore - b.totalScore);
+export const Scoreboard: React.FC<ScoreboardProps> = React.memo(({ gameState, currentPlayerId, onClose }) => {
+  const { players, currentRound } = gameState;
+
+  const sortedPlayers = useMemo(() => {
+    if (!players) return [];
+    return [...players].sort((a, b) => a.totalScore - b.totalScore);
+  }, [players]);
+
+  const selfAvatarPic = useMemo(() => {
+    const pic = localStorage.getItem('selected_avatar_pic');
+    return pic && pic !== 'none' ? pic : null;
+  }, []);
+
+  if (!players) return null;
 
   const getAvatarPic = (player: any): string | null => {
     if (player.avatarPic && player.avatarPic !== 'none') {
       return player.avatarPic;
     }
     if (player.id === currentPlayerId) {
-      const pic = localStorage.getItem('selected_avatar_pic');
-      return pic && pic !== 'none' ? pic : null;
+      return selfAvatarPic;
     }
     if (player.isAi) {
       const name = player.name || '';
       const numMatch = name.match(/\d+/);
       const index = numMatch ? parseInt(numMatch[0], 10) : (player.id ? player.id.charCodeAt(0) : 0);
-      const botAvatars = ['panda', 'fox', 'cat', 'alien', 'monkey', 'unicorn', 'dragon'];
-      return botAvatars[(index - 1 + botAvatars.length) % botAvatars.length];
+      return BOT_AVATARS[(index - 1 + BOT_AVATARS.length) % BOT_AVATARS.length];
     }
     return null;
   };
@@ -91,4 +99,4 @@ export const Scoreboard: React.FC<ScoreboardProps> = ({ gameState, currentPlayer
       })}
     </div>
   );
-};
+});

@@ -10,8 +10,8 @@ export interface Card {
 /** Shape returned by the update-checker service. */
 export interface UpdateInfo {
   version: string;
+  versionCode?: number;
   storeUrl?: string;
-  apkUrl?: string;
 }
 
 /**

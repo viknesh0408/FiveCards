@@ -36,16 +36,6 @@ services:
     networks:
       - game-network
 
-  frontend:
-    build: ./frontend
-    container_name: tickgame-frontend
-    ports:
-      - "80:80"
-    depends_on:
-      - backend
-    networks:
-      - game-network
-
 volumes:
   mysql-data:
 

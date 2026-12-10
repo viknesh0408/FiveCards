@@ -11,11 +11,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class VersionController {
 
     @GetMapping
-    public Map<String, String> getVersion() {
+    public Map<String, Object> getVersion() {
         return Map.of(
-                "version", "1.0.34",
-                "storeUrl", "https://play.google.com/store/apps/details?id=com.yuvina.app",
-                "apkUrl", "https://play.google.com/store/apps/details?id=com.yuvina.app"
+                "version", "1.0",
+                "versionCode", 35,
+                "storeUrl", "https://play.google.com/store/apps/details?id=com.yuvina.app"
         );
     }
 }

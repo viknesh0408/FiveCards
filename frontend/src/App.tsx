@@ -78,13 +78,10 @@ export const App: React.FC = () => {
 
   // Initialize Battery Saver class on launch
   useEffect(() => {
-    // Read once; fall back to detecting mobile if never set
     const saved = localStorage.getItem('batterySaverEnabled');
-    const isBatterySaver = saved !== null
-      ? saved === 'true'
-      : /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || !!(window as unknown as { Capacitor?: unknown }).Capacitor;
+    const isBatterySaver = saved !== null ? saved === 'true' : true;
     if (saved === null) {
-      localStorage.setItem('batterySaverEnabled', isBatterySaver ? 'true' : 'false');
+      localStorage.setItem('batterySaverEnabled', 'true');
     }
 
     if (isBatterySaver) {
@@ -798,7 +795,7 @@ export const App: React.FC = () => {
         <Suspense fallback={null}>
           <UpdateModal
             version={update.version}
-            storeUrl={update.storeUrl || update.apkUrl || 'https://play.google.com/store/apps/details?id=com.yuvina.app'}
+            storeUrl={update.storeUrl || 'https://play.google.com/store/apps/details?id=com.yuvina.app'}
           />
         </Suspense>
       )}

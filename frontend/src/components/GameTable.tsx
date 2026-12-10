@@ -1023,11 +1023,7 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   const shareRoomCode = async () => {
     const isNative = !!(window as unknown as { Capacitor?: unknown }).Capacitor;
-    let origin = window.location.origin;
-    if (origin.includes('capacitor') || (origin.includes('localhost') && !origin.includes('5173'))) {
-      origin = 'https://fivecards.onrender.com';
-    }
-    const shareUrl = `${origin}/?room=${gameId}`;
+    const shareUrl = `https://fivecards.onrender.com/?room=${gameId}`;
     const shareText = `Join my game room on 5 Cards! Room Code: ${gameId}\nClick here to join directly: ${shareUrl}`;
 
     if (isNative) {

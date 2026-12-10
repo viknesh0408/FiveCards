@@ -82,60 +82,9 @@ export interface SanitizedGame {
 
 
 const getUrls = () => {
-  const savedUrl = typeof window !== 'undefined' ? localStorage.getItem('customBackendUrl') : null;
-  if (savedUrl && savedUrl.trim()) {
-    let cleanUrl = savedUrl.trim();
-    if (cleanUrl.endsWith('/')) {
-      cleanUrl = cleanUrl.slice(0, -1);
-    }
-    let wsUrl: string;
-    if (cleanUrl.startsWith('https://')) {
-      wsUrl = cleanUrl.replace('https://', 'wss://') + '/ws-game';
-    } else if (cleanUrl.startsWith('http://')) {
-      wsUrl = cleanUrl.replace('http://', 'ws://') + '/ws-game';
-    } else {
-      wsUrl = `ws://${cleanUrl}/ws-game`;
-      cleanUrl = `http://${cleanUrl}`;
-    }
-    return {
-      apiBase: cleanUrl,
-      wsUrl: wsUrl
-    };
-  }
-
-  if (import.meta.env.VITE_API_URL && import.meta.env.VITE_WS_URL) {
-    return {
-      apiBase: import.meta.env.VITE_API_URL,
-      wsUrl: import.meta.env.VITE_WS_URL
-    };
-  }
-
-  const hostname = window.location.hostname;
-  const isNative = !!(window as unknown as { Capacitor?: unknown }).Capacitor;
-
-  if (isNative) {
-    return {
-      apiBase: "https://fivecards.onrender.com",
-      wsUrl: "wss://fivecards.onrender.com/ws-game"
-    };
-  }
-
-  const isLocal = hostname === 'localhost' || 
-                  hostname === '127.0.0.1' || 
-                  hostname.startsWith('192.168.') || 
-                  hostname.startsWith('10.') || 
-                  hostname.startsWith('172.');
-
-  if (isLocal) {
-    return {
-      apiBase: `http://${hostname}:8080`,
-      wsUrl: `ws://${hostname}:8080/ws-game`
-    };
-  }
-
   return {
-    apiBase: "https://fivecards.onrender.com",
-    wsUrl: "wss://fivecards.onrender.com/ws-game"
+    apiBase: import.meta.env.VITE_API_URL || 'https://fivecards.onrender.com',
+    wsUrl: import.meta.env.VITE_WS_URL || 'wss://fivecards.onrender.com/ws-game',
   };
 };
 

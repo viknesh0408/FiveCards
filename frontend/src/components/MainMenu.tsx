@@ -211,11 +211,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   const [vibrationEnabled, setVibrationEnabled] = useState<boolean>(() => localStorage.getItem('vibrationEnabled') !== 'false');
   const [batterySaverEnabled, setBatterySaverEnabled] = useState<boolean>(() => {
     const saved = localStorage.getItem('batterySaverEnabled');
-    if (saved !== null) {
-      return saved === 'true';
-    }
-    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || !!(window as unknown as { Capacitor?: unknown }).Capacitor;
-    return isMobile;
+    return saved !== null ? saved === 'true' : true;
   });
   const [cardGlowEnabled, setCardGlowEnabled] = useState<boolean>(() => localStorage.getItem('cardGlowEnabled') !== 'false');
   const [animIn, setAnimIn] = useState(true);

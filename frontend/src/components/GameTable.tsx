@@ -1,17 +1,233 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import type { SanitizedGame, Spectator, ChatMessage } from '../hooks/useWebSocket';
+import type { SanitizedGame, SanitizedPlayer, Spectator, ChatMessage } from '../hooks/useWebSocket';
 import type { Card as CardType } from '../utils/gameHelpers';
-import { getRankDisplay, getAvatarPic } from '../utils/gameHelpers';
+import { getRankDisplay, getAvatarPic, calculateHandValue } from '../utils/gameHelpers';
 import { Card } from './Card';
 import { Scoreboard } from './Scoreboard';
 import { AvatarImage } from './AvatarImage';
 import { Share } from '@capacitor/share';
 import { Clipboard } from '@capacitor/clipboard';
 import { useVoiceChat } from '../hooks/useVoiceChat';
+import { hapticSelection, hapticMedium, hapticTap } from '../utils/haptics';
+import { soundEffects } from '../utils/soundEffects';
 import type { Client } from '@stomp/stompjs';
 
-// Module-level settings — read once, stable for the session
-const _cardGlowEnabled = localStorage.getItem('cardGlowEnabled') !== 'false';
+// Isolated 1-second timer hook so only the tiny timer UI re-renders per second (not the full GameTable)
+const useTurnTimeLeft = (
+  turnStartedAt: number | null | undefined,
+  serverTime: number | null | undefined,
+  active: boolean
+): number | null => {
+  const clockOffsetRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (typeof serverTime === 'number' && serverTime > 0) {
+      clockOffsetRef.current = serverTime - Date.now();
+    } else {
+      clockOffsetRef.current = 0;
+    }
+  }, [serverTime]);
+
+  const computeRemaining = (startTs: number, offset: number): number => {
+    const serverNow = Date.now() + offset;
+    const elapsed = Math.max(0, Math.floor((serverNow - startTs) / 1000));
+    return Math.min(60, Math.max(0, 60 - elapsed));
+  };
+
+  const [timeLeft, setTimeLeft] = useState<number | null>(() => {
+    if (!active || !turnStartedAt) return null;
+    const initialOffset = typeof serverTime === 'number' && serverTime > 0 ? serverTime - Date.now() : 0;
+    return computeRemaining(turnStartedAt, initialOffset);
+  });
+
+  useEffect(() => {
+    if (!active || !turnStartedAt) {
+      return;
+    }
+    const updateTimer = () => {
+      setTimeLeft(computeRemaining(turnStartedAt, clockOffsetRef.current));
+    };
+    updateTimer();
+    const interval = setInterval(updateTimer, 1000);
+    return () => clearInterval(interval);
+  }, [active, turnStartedAt, serverTime]);
+
+  return active && turnStartedAt ? timeLeft : null;
+};
+
+const TurnTimerRing = React.memo<{
+  turnStartedAt?: number | null;
+  serverTime?: number | null;
+  active: boolean;
+  showOverlay?: boolean;
+}>(({
+  turnStartedAt,
+  serverTime,
+  active,
+  showOverlay = false,
+}) => {
+  const timeLeft = useTurnTimeLeft(turnStartedAt, serverTime, active);
+  if (!active) return null;
+
+  return (
+    <>
+      <svg
+        className="timer-progress-ring"
+        viewBox="0 0 44 44"
+        style={{
+          position: 'absolute',
+          inset: '-3px',
+          transform: 'rotate(-90deg)',
+          overflow: 'visible',
+          pointerEvents: 'none',
+          filter: `drop-shadow(0 0 4px ${timeLeft !== null && timeLeft <= 15 ? 'var(--color-red)' : 'var(--color-green)'})`
+        }}
+      >
+        <circle
+          cx="22"
+          cy="22"
+          r="19"
+          stroke="rgba(255, 255, 255, 0.08)"
+          strokeWidth="2"
+          fill="transparent"
+        />
+        <circle
+          cx="22"
+          cy="22"
+          r="19"
+          stroke={timeLeft !== null && timeLeft <= 15 ? 'var(--color-red)' : 'var(--color-green)'}
+          strokeWidth="2.5"
+          fill="transparent"
+          strokeDasharray="119.38"
+          strokeDashoffset={119.38 * (1 - (timeLeft ?? 60) / 60)}
+          strokeLinecap="round"
+          style={{ transition: 'stroke-dashoffset 1s linear' }}
+        />
+      </svg>
+      {showOverlay && (
+        <div className={`avatar-timer-overlay ${timeLeft !== null && timeLeft <= 15 ? 'warning' : ''}`}>
+          {timeLeft !== null ? timeLeft : 60}
+        </div>
+      )}
+    </>
+  );
+});
+
+const TurnTimerClockIcon = React.memo<{
+  turnStartedAt?: number | null;
+  serverTime?: number | null;
+  active: boolean;
+}>(({ turnStartedAt, serverTime, active }) => {
+  const timeLeft = useTurnTimeLeft(turnStartedAt, serverTime, active);
+  const isWarning = active && timeLeft !== null && timeLeft <= 15;
+  return (
+    <svg className={`hud-svg-icon clock-icon ${isWarning ? 'warning-speed' : ''}`} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="10" />
+      <polyline points="12 6 12 12 16 14" />
+    </svg>
+  );
+});
+
+const TurnTimerBadge = React.memo<{
+  turnStartedAt?: number | null;
+  serverTime?: number | null;
+  active: boolean;
+}>(({ turnStartedAt, serverTime, active }) => {
+  const timeLeft = useTurnTimeLeft(turnStartedAt, serverTime, active);
+  const warnedTurnRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!active || !turnStartedAt || timeLeft === null) return;
+    if (timeLeft <= 10 && timeLeft > 0 && warnedTurnRef.current !== turnStartedAt) {
+      warnedTurnRef.current = turnStartedAt;
+      soundEffects.playClick();
+      hapticTap();
+    }
+  }, [active, turnStartedAt, timeLeft]);
+
+  if (!active || timeLeft === null) return null;
+  return (
+    <div className={`hand-instructions-timer ${timeLeft <= 15 ? 'warning' : ''}`}>
+      ⏱️ {timeLeft}s
+    </div>
+  );
+});
+
+type HandCard = CardType & { clientId: string };
+
+interface HandCardItemProps {
+  card: HandCard;
+  index: number;
+  selected: boolean;
+  className: string;
+  jokerRank?: string | null;
+  cardBack: string;
+  glowEnabled: boolean;
+  onCardClick: (card: HandCard) => void;
+  onDragStartIdx: (e: React.DragEvent, idx: number) => void;
+  onDragOverIdx: (e: React.DragEvent, idx: number) => void;
+  onDragEnd: () => void;
+  onTouchStartIdx: (e: React.TouchEvent, idx: number) => void;
+  onTouchMove: (e: React.TouchEvent) => void;
+  onTouchEndCard: (e: React.TouchEvent, card: HandCard) => void;
+}
+
+const HandCardItem = React.memo<HandCardItemProps>(({
+  card,
+  index,
+  selected,
+  className,
+  jokerRank,
+  cardBack,
+  glowEnabled,
+  onCardClick,
+  onDragStartIdx,
+  onDragOverIdx,
+  onDragEnd,
+  onTouchStartIdx,
+  onTouchMove,
+  onTouchEndCard,
+}) => {
+  const handleClick = useCallback(() => onCardClick(card), [onCardClick, card]);
+  const handleDragStart = useCallback((e: React.DragEvent) => onDragStartIdx(e, index), [onDragStartIdx, index]);
+  const handleDragOver = useCallback((e: React.DragEvent) => onDragOverIdx(e, index), [onDragOverIdx, index]);
+  const handleTouchStart = useCallback((e: React.TouchEvent) => onTouchStartIdx(e, index), [onTouchStartIdx, index]);
+  const handleTouchEnd = useCallback((e: React.TouchEvent) => onTouchEndCard(e, card), [onTouchEndCard, card]);
+
+  return (
+    <Card
+      card={card}
+      selected={selected}
+      className={className}
+      onClick={handleClick}
+      jokerRank={jokerRank}
+      cardBack={cardBack}
+      glowEnabled={glowEnabled}
+      draggable={true}
+      onDragStart={handleDragStart}
+      onDragOver={handleDragOver}
+      onDragEnd={onDragEnd}
+      onTouchStart={handleTouchStart}
+      onTouchMove={onTouchMove}
+      onTouchEnd={handleTouchEnd}
+      dataIndex={index}
+    />
+  );
+});
+
+interface OpponentSlotProps {
+  opp: SanitizedPlayer;
+  isOpponentTurn: boolean;
+  turnStartedAt?: number | null;
+  serverTime?: number | null;
+  speaking: boolean;
+  activeReaction: { emoji: string } | undefined;
+  revealHands: boolean;
+  selectedBack: string;
+  cardGlowEnabled: boolean;
+  jokerRank: string | null | undefined;
+  avatarPic: string | null;
+}
 
 interface GameTableProps {
   gameState: SanitizedGame;
@@ -34,50 +250,16 @@ interface GameTableProps {
   isOffline?: boolean;
 }
 
-interface OpponentSlotProps {
-  opp: any;
-  isOpponentTurn: boolean;
-  timeLeft: number | null;
-  speaking: boolean;
-  activeReaction: any;
-  revealHands: boolean;
-  selectedBack: string;
-  jokerRank: string | null | undefined;
-  avatarPic: string | null;
-}
-
-const calculateHandValue = (hand?: any[] | null, jokerRank?: string | null): number => {
-  if (!hand) return 0;
-  return hand.reduce((sum, c) => {
-    const isJoker = c.joker || !!(c.rank && jokerRank && c.rank.toString().toUpperCase() === jokerRank.toString().toUpperCase());
-    if (isJoker || !c.rank) return sum;
-    switch (c.rank.toString().toUpperCase()) {
-      case 'ACE': return sum + 1;
-      case 'TWO': return sum + 2;
-      case 'THREE': return sum + 3;
-      case 'FOUR': return sum + 4;
-      case 'FIVE': return sum + 5;
-      case 'SIX': return sum + 6;
-      case 'SEVEN': return sum + 7;
-      case 'EIGHT': return sum + 8;
-      case 'NINE': return sum + 9;
-      case 'TEN': return sum + 10;
-      case 'JACK': return sum + 11;
-      case 'QUEEN': return sum + 12;
-      case 'KING': return sum + 13;
-      default: return sum;
-    }
-  }, 0);
-};
-
 const OpponentSlot = React.memo<OpponentSlotProps>(({
   opp,
   isOpponentTurn,
-  timeLeft,
+  turnStartedAt,
+  serverTime,
   speaking,
   activeReaction,
   revealHands,
   selectedBack,
+  cardGlowEnabled,
   jokerRank,
   avatarPic,
 }) => {
@@ -85,54 +267,33 @@ const OpponentSlot = React.memo<OpponentSlotProps>(({
     <div className="opponent-slot">
       <div className={`opponent-avatar-card glass-panel ${isOpponentTurn ? 'active-turn' : ''} ${opp.declaredTick ? 'declared-tick' : ''} ${speaking ? 'voice-speaking' : ''}`}>
         <div className="avatar-wrapper">
-          {isOpponentTurn && (
-            <svg 
-              className="timer-progress-ring" 
-              viewBox="0 0 44 44" 
-              style={{ 
-                position: 'absolute', 
-                inset: '-3px', 
-                transform: 'rotate(-90deg)', 
-                overflow: 'visible', 
-                pointerEvents: 'none', 
-                filter: `drop-shadow(0 0 4px ${timeLeft !== null && timeLeft <= 15 ? 'var(--color-red)' : 'var(--color-green)'})` 
-              }}
-            >
-              <circle
-                cx="22"
-                cy="22"
-                r="19"
-                stroke="rgba(255, 255, 255, 0.08)"
-                strokeWidth="2"
-                fill="transparent"
-              />
-              <circle
-                cx="22"
-                cy="22"
-                r="19"
-                stroke={timeLeft !== null && timeLeft <= 15 ? 'var(--color-red)' : 'var(--color-green)'}
-                strokeWidth="2.5"
-                fill="transparent"
-                strokeDasharray="119.38"
-                strokeDashoffset={119.38 * (1 - (timeLeft ?? 60) / 60)}
-                strokeLinecap="round"
-                style={{ transition: 'stroke-dashoffset 1s linear' }}
-              />
-            </svg>
-          )}
-          <div className="avatar-circle" style={{ borderColor: 'var(--color-cyan)' }}>
+          <TurnTimerRing turnStartedAt={turnStartedAt} serverTime={serverTime} active={isOpponentTurn} showOverlay={true} />
+          <div className="avatar-circle" style={{ borderColor: opp.disconnected ? 'rgba(251, 191, 36, 0.7)' : 'var(--color-cyan)' }}>
             <AvatarImage picId={avatarPic} name={opp.name} className="mm-avatar-img" />
           </div>
-          {isOpponentTurn && (
-            <div className={`avatar-timer-overlay ${timeLeft !== null && timeLeft <= 15 ? 'warning' : ''}`}>
-              {timeLeft !== null ? timeLeft : 60}
-            </div>
-          )}
         </div>
         <div className="avatar-info">
           <span className="avatar-name" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
             <span>{opp.name}</span>
           </span>
+          {opp.disconnected && (
+            <span
+              style={{
+                fontSize: '0.6rem',
+                fontWeight: 700,
+                color: '#fbbf24',
+                background: 'rgba(251, 191, 36, 0.14)',
+                border: '1px solid rgba(251, 191, 36, 0.35)',
+                borderRadius: '999px',
+                padding: '1px 6px',
+                marginTop: '2px',
+                lineHeight: 1.2,
+                whiteSpace: 'nowrap',
+              }}
+            >
+              Reconnecting…
+            </span>
+          )}
         </div>
         {activeReaction && (
           <div className="reaction-bubble-opponent">
@@ -143,8 +304,8 @@ const OpponentSlot = React.memo<OpponentSlotProps>(({
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px' }}>
         <div className="opponent-mini-hand" style={{ display: 'flex', gap: '2px' }}>
           {revealHands && opp.hand && opp.hand.length > 0 ? (
-            opp.hand.map((card: any, cIdx: number) => (
-              <Card key={cIdx} card={card} jokerRank={jokerRank} />
+            opp.hand.map((card: CardType, cIdx: number) => (
+              <Card key={cIdx} card={card} jokerRank={jokerRank} cardBack={selectedBack} glowEnabled={cardGlowEnabled} />
             ))
           ) : (
             Array.from({ length: opp.cardCount || 5 }).map((_, cIdx) => (
@@ -176,7 +337,6 @@ const OpponentSlot = React.memo<OpponentSlotProps>(({
     </div>
   );
 }, (prevProps, nextProps) => {
-  // If it's not the opponent's turn, and isn't transitioning to their turn, ignore timer timeLeft changes!
   if (!prevProps.isOpponentTurn && !nextProps.isOpponentTurn) {
     return (
       prevProps.opp === nextProps.opp &&
@@ -184,18 +344,21 @@ const OpponentSlot = React.memo<OpponentSlotProps>(({
       prevProps.activeReaction === nextProps.activeReaction &&
       prevProps.revealHands === nextProps.revealHands &&
       prevProps.selectedBack === nextProps.selectedBack &&
+      prevProps.cardGlowEnabled === nextProps.cardGlowEnabled &&
       prevProps.jokerRank === nextProps.jokerRank &&
       prevProps.avatarPic === nextProps.avatarPic
     );
   }
   return (
-    prevProps.timeLeft === nextProps.timeLeft &&
+    prevProps.turnStartedAt === nextProps.turnStartedAt &&
+    prevProps.serverTime === nextProps.serverTime &&
     prevProps.isOpponentTurn === nextProps.isOpponentTurn &&
     prevProps.opp === nextProps.opp &&
     prevProps.speaking === nextProps.speaking &&
     prevProps.activeReaction === nextProps.activeReaction &&
     prevProps.revealHands === nextProps.revealHands &&
     prevProps.selectedBack === nextProps.selectedBack &&
+    prevProps.cardGlowEnabled === nextProps.cardGlowEnabled &&
     prevProps.jokerRank === nextProps.jokerRank &&
     prevProps.avatarPic === nextProps.avatarPic
   );
@@ -262,7 +425,6 @@ export const GameTable: React.FC<GameTableProps> = ({
   onDiscard,
   onDiscardMulti,
   onTick,
-  onEndTurn,
   onLeave,
   onReady,
   latestReaction,
@@ -281,7 +443,6 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [animateHand, setAnimateHand] = useState<boolean>(true);
   const drawTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showScoreboard, setShowScoreboard] = useState<boolean>(false);
-  const [timeLeft, setTimeLeft] = useState<number | null>(null);
   const [showDeclareConfirm, setShowDeclareConfirm] = useState<boolean>(false);
   const [showLeaveConfirm, setShowLeaveConfirm] = useState<boolean>(false);
   const [activeReactions, setActiveReactions] = useState<Record<string, { emoji: string; timestamp: number }>>({});
@@ -294,17 +455,21 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [showChatPanel, setShowChatPanel] = useState<boolean>(false);
   const [chatInput, setChatInput] = useState<string>('');
   const [unreadCount, setUnreadCount] = useState<number>(0);
+  const prevChatLengthRef = useRef<number>(chatMessages.length);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    if (chatMessages.length > 0 && !showChatPanel) {
-      setUnreadCount(prev => prev + 1);
+    const prevLen = prevChatLengthRef.current;
+    prevChatLengthRef.current = chatMessages.length;
+    if (chatMessages.length > prevLen && !showChatPanel) {
+      setUnreadCount(prev => prev + (chatMessages.length - prevLen));
     }
-  }, [chatMessages, showChatPanel]);
+  }, [chatMessages.length, showChatPanel]);
 
   useEffect(() => {
     if (showChatPanel) {
-      setUnreadCount(0);
+      const t = setTimeout(() => setUnreadCount(0), 0);
+      return () => clearTimeout(t);
     }
   }, [showChatPanel]);
 
@@ -322,11 +487,11 @@ export const GameTable: React.FC<GameTableProps> = ({
   };
 
   // ── Voice chat ──────────────────────────────────────────────────────────
-  // Memoize so the array reference is stable and won't cause useVoiceChat to
-  // re-subscribe on every render when the player list hasn't actually changed.
+  // Stabilize by human player ID string so card draw/discard state updates don't churn array identity
+  const humanPlayerIdsKey = gameState.players.filter((p) => !p.isAi).map((p) => p.id).join(',');
   const humanPlayerIds = useMemo(
-    () => gameState.players.filter((p) => !p.isAi).map((p) => p.id),
-    [gameState.players]
+    () => (humanPlayerIdsKey ? humanPlayerIdsKey.split(',') : []),
+    [humanPlayerIdsKey]
   );
 
   const {
@@ -361,18 +526,23 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   // Read once per component mount; these settings only change between games, never mid-game.
   const selectedBack = useMemo(() => localStorage.getItem('selected_card_back') || 'classic', []);
+  const cardGlowEnabled = useMemo(() => localStorage.getItem('cardGlowEnabled') !== 'false', []);
+  const selectedFelt = useMemo(() => localStorage.getItem('selected_table_felt') || 'emerald_green', []);
 
   // Trigger tutorial automatically when the match starts for the first time
   useEffect(() => {
-    if (status === 'IN_PROGRESS') {
-      const completed = localStorage.getItem('tick_game_tutorial_completed');
-      if (!completed) {
-        setTutorialActive(true);
-        setTutorialStep(0);
+    const t = setTimeout(() => {
+      if (status === 'IN_PROGRESS') {
+        const completed = localStorage.getItem('tick_game_tutorial_completed');
+        if (!completed) {
+          setTutorialActive(true);
+          setTutorialStep(0);
+        }
+      } else {
+        setTutorialActive(false);
       }
-    } else {
-      setTutorialActive(false);
-    }
+    }, 0);
+    return () => clearTimeout(t);
   }, [status]);
 
   const tutorialSteps = [
@@ -422,13 +592,16 @@ export const GameTable: React.FC<GameTableProps> = ({
   // Listen for latest reaction
   useEffect(() => {
     if (latestReaction) {
-      setActiveReactions(prev => ({
-        ...prev,
-        [latestReaction.playerId]: {
-          emoji: latestReaction.emoji,
-          timestamp: Date.now()
-        }
-      }));
+      const t = setTimeout(() => {
+        setActiveReactions(prev => ({
+          ...prev,
+          [latestReaction.playerId]: {
+            emoji: latestReaction.emoji,
+            timestamp: Date.now()
+          }
+        }));
+      }, 0);
+      return () => clearTimeout(t);
     }
   }, [latestReaction]);
 
@@ -474,7 +647,7 @@ export const GameTable: React.FC<GameTableProps> = ({
     return selfIndex !== -1 ? rotated.slice(1) : players;
   }, [players, selfIndex]);
 
-  const [orderedHand, setOrderedHand] = useState<any[]>(() => {
+  const [orderedHand, setOrderedHand] = useState<HandCard[]>(() => {
     const initialHand = players?.find(p => p.id === currentPlayerId)?.hand || [];
     const cardKey = (c: CardType) => `${c.rank ?? 'null'}-${c.suit ?? 'null'}-${c.joker}`;
     return initialHand.map(c => ({
@@ -493,19 +666,20 @@ export const GameTable: React.FC<GameTableProps> = ({
     const topCardKey = topCard ? `${topCard.rank}-${topCard.suit}-${topCard.joker}` : '';
 
     if (currentLength > prevDiscardLengthRef.current || topCardKey !== prevTopCardRef.current) {
+      let nextDiscarder: string | null = null;
       if (currentLength > 0) {
         if (currentLength === 1 && currentRound && !currentRound.firstTurnCompleted) {
-          setLastDiscarderId('system');
+          nextDiscarder = 'system';
         } else if (currentRound && currentRound.currentPlayerIndex !== undefined && players[currentRound.currentPlayerIndex]) {
-          setLastDiscarderId(players[currentRound.currentPlayerIndex].id);
+          nextDiscarder = players[currentRound.currentPlayerIndex].id;
         }
-      } else {
-        setLastDiscarderId(null);
       }
       prevDiscardLengthRef.current = currentLength;
       prevTopCardRef.current = topCardKey;
+      const t = setTimeout(() => setLastDiscarderId(nextDiscarder), 0);
+      return () => clearTimeout(t);
     }
-  }, [currentRound?.discardPile, currentRound?.currentPlayerIndex, players, currentRound?.firstTurnCompleted]);
+  }, [currentRound, players]);
 
   const discardDirectionClass = useMemo((): string => {
     if (!lastDiscarderId) return 'discard-from-center';
@@ -518,14 +692,9 @@ export const GameTable: React.FC<GameTableProps> = ({
     return 'discard-from-center';
   }, [lastDiscarderId, currentPlayerId, opponents]);
 
-  // ── Early-return guard: nothing to render without players ────────────────
-  if (!players || players.length === 0) return null;
-
-  // Find user profile (safe to do after the guard)
-  const self = players.find(p => p.id === currentPlayerId);
-
-  // Find who is the active player whose turn it is
-  const activePlayer = currentRound && !currentRound.roundEnded
+  // Derive player/turn state safely before hooks (so hooks always run unconditionally)
+  const self = players?.find(p => p.id === currentPlayerId);
+  const activePlayer = players && players.length > 0 && currentRound && !currentRound.roundEnded
     ? players[currentRound.currentPlayerIndex]
     : null;
   const isMyTurn = !isSpectator && activePlayer?.id === currentPlayerId;
@@ -545,33 +714,36 @@ export const GameTable: React.FC<GameTableProps> = ({
       serverCounts[key] = (serverCounts[key] || 0) + 1;
     }
     
-    setOrderedHand(prev => {
-      const newOrderedHand: any[] = [];
-      const tempCounts = { ...serverCounts };
-      
-      // Keep cards from prev if they still exist in server hand
-      for (const card of prev) {
-        const key = cardKey(card);
-        if (tempCounts[key] && tempCounts[key] > 0) {
-          newOrderedHand.push(card);
-          tempCounts[key]--;
+    const t = setTimeout(() => {
+      setOrderedHand(prev => {
+        const newOrderedHand: HandCard[] = [];
+        const tempCounts = { ...serverCounts };
+        
+        // Keep cards from prev if they still exist in server hand
+        for (const card of prev) {
+          const key = cardKey(card);
+          if (tempCounts[key] && tempCounts[key] > 0) {
+            newOrderedHand.push(card);
+            tempCounts[key]--;
+          }
         }
-      }
-      
-      // Append any new cards that are in server hand but not matched from prev
-      for (const card of serverHand) {
-        const key = cardKey(card);
-        if (tempCounts[key] && tempCounts[key] > 0) {
-          newOrderedHand.push({
-            ...card,
-            clientId: `${key}-${Math.random().toString(36).substring(2, 9)}`
-          });
-          tempCounts[key]--;
+        
+        // Append any new cards that are in server hand but not matched from prev
+        for (const card of serverHand) {
+          const key = cardKey(card);
+          if (tempCounts[key] && tempCounts[key] > 0) {
+            newOrderedHand.push({
+              ...card,
+              clientId: `${key}-${Math.random().toString(36).substring(2, 9)}`
+            });
+            tempCounts[key]--;
+          }
         }
-      }
-      
-      return newOrderedHand;
-    });
+        
+        return newOrderedHand;
+      });
+    }, 0);
+    return () => clearTimeout(t);
   }, [self?.hand]);
 
   const sortHand = () => {
@@ -672,36 +844,38 @@ export const GameTable: React.FC<GameTableProps> = ({
   // Only re-run when the live gameState changes — not when displayed state changes
   }, [gameState]);
 
-  const handleDragStart = (e: React.DragEvent, idx: number) => {
+  const handleDragStart = useCallback((e: React.DragEvent, idx: number) => {
     draggedIndexRef.current = idx;
     e.dataTransfer.effectAllowed = 'move';
-  };
+  }, []);
 
-  const handleDragOver = (e: React.DragEvent, hoverIdx: number) => {
+  const handleDragOver = useCallback((e: React.DragEvent, hoverIdx: number) => {
     e.preventDefault();
     const draggedIdx = draggedIndexRef.current;
     if (draggedIdx === null || draggedIdx === hoverIdx) return;
 
-    const updated = [...orderedHand];
-    const [draggedCard] = updated.splice(draggedIdx, 1);
-    updated.splice(hoverIdx, 0, draggedCard);
-
-    setOrderedHand(updated);
+    setOrderedHand(prev => {
+      if (draggedIdx < 0 || draggedIdx >= prev.length || hoverIdx < 0 || hoverIdx >= prev.length) return prev;
+      const updated = [...prev];
+      const [draggedCard] = updated.splice(draggedIdx, 1);
+      updated.splice(hoverIdx, 0, draggedCard);
+      return updated;
+    });
     draggedIndexRef.current = hoverIdx;
-  };
+  }, []);
 
-  const handleDragEnd = () => {
+  const handleDragEnd = useCallback(() => {
     draggedIndexRef.current = null;
-  };
+  }, []);
 
-  const handleTouchStart = (e: React.TouchEvent, idx: number) => {
+  const handleTouchStart = useCallback((e: React.TouchEvent, idx: number) => {
     const touch = e.touches[0];
     touchStartRef.current = { x: touch.clientX, y: touch.clientY };
     touchHasMovedRef.current = false;
     draggedIndexRef.current = idx;
-  };
+  }, []);
 
-  const handleTouchMove = (e: React.TouchEvent) => {
+  const handleTouchMove = useCallback((e: React.TouchEvent) => {
     const draggedIdx = draggedIndexRef.current;
     if (draggedIdx === null || !touchStartRef.current) return;
 
@@ -723,25 +897,24 @@ export const GameTable: React.FC<GameTableProps> = ({
         if (hoverIdxAttr !== null) {
           const hoverIdx = parseInt(hoverIdxAttr, 10);
           if (hoverIdx !== draggedIdx) {
-            const updated = [...orderedHand];
-            const [draggedCard] = updated.splice(draggedIdx, 1);
-            updated.splice(hoverIdx, 0, draggedCard);
-            setOrderedHand(updated);
+            setOrderedHand(prev => {
+              if (draggedIdx < 0 || draggedIdx >= prev.length || hoverIdx < 0 || hoverIdx >= prev.length) return prev;
+              const updated = [...prev];
+              const [draggedCard] = updated.splice(draggedIdx, 1);
+              updated.splice(hoverIdx, 0, draggedCard);
+              return updated;
+            });
             draggedIndexRef.current = hoverIdx;
           }
         }
       }
     }
-  };
+  }, []);
 
-  const handleTouchEnd = (e: React.TouchEvent, card: CardType) => {
-    draggedIndexRef.current = null;
-    touchStartRef.current = null;
-    if (!touchHasMovedRef.current) {
-      e.preventDefault(); // Prevent synthetic mouse click
-      handleCardClick(card);
-    }
-  };
+  const orderedHandRef = useRef<HandCard[]>(orderedHand);
+  useEffect(() => {
+    orderedHandRef.current = orderedHand;
+  }, [orderedHand]);
   // Wait, did I discard during my turn? 
   // If my hand is 5, isMyTurn is true, and I haven't drawn yet: then hasDrawn is false, and I must draw.
   // If I have drawn, hand is 6, must discard.
@@ -792,75 +965,53 @@ export const GameTable: React.FC<GameTableProps> = ({
     }
     const idx = currentRound.discardPile.length - k - 1;
     return idx >= 0 ? currentRound.discardPile[idx] : null;
-  }, [currentRound?.discardPile, currentRound?.cardsDiscardedThisTurn, self?.hand?.length]);
+  }, [currentRound, self?.hand?.length]);
 
   // Reset selected cards when turn changes or after discard
   useEffect(() => {
     if (!isMyTurn) {
-      setSelectedClientIds([]);
+      const t = setTimeout(() => setSelectedClientIds([]), 0);
+      return () => clearTimeout(t);
     }
   }, [currentTurnIndex, isMyTurn]);
 
-  // Automatically end turn when the player's turn is completed
-  useEffect(() => {
-    if (isMyTurn && hasDiscardedThisTurn && !needsToDraw) {
-      onEndTurn();
-    }
-  }, [isMyTurn, hasDiscardedThisTurn, needsToDraw, onEndTurn]);
-
-  // Turn timer countdown effect
-  useEffect(() => {
-    if (status !== 'IN_PROGRESS' || !currentRound || !currentRound.turnStartedAt || currentRound.roundEnded) {
-      setTimeLeft(null);
-      return;
-    }
-
-    const turnStartedAt = currentRound.turnStartedAt;
-
-    const updateTimer = () => {
-      const elapsed = Math.max(0, Math.floor((Date.now() - turnStartedAt) / 1000));
-      const remaining = Math.min(60, Math.max(0, 60 - elapsed));
-      setTimeLeft(remaining);
-    };
-
-    updateTimer();
-    const interval = setInterval(updateTimer, 1000);
-    return () => clearInterval(interval);
-  }, [status, currentRound?.turnStartedAt, currentRound?.roundEnded, currentRound?.currentPlayerIndex, currentRound?.hasDiscardedThisTurn, currentRound?.needsToDraw]);
-
-  const isCardSelected = useCallback((card: any) =>
-    selectedClientIds.includes(card.clientId)
-  , [selectedClientIds]);
-
-
-
-  const handleCardClick = (card: any) => {
+  const handleCardClick = useCallback((card: HandCard) => {
     if (!isMyTurn || hasDiscardedThisTurn) return;
+    hapticSelection();
 
-    if (isCardSelected(card)) {
-      // Deselect this card
-      setSelectedClientIds(prev => prev.filter(id => id !== card.clientId));
-    } else {
-      // Find the first selected card object to compare rank
-      const firstSelectedCard = orderedHand.find(c => selectedClientIds.includes(c.clientId));
-      
-      // Only allow selecting cards of the same rank as the first selected
-      if (!firstSelectedCard || card.rank === firstSelectedCard.rank) {
-        setSelectedClientIds(prev => [...prev, card.clientId]);
-      } else {
-        // Clicking a different rank resets selection to just this card
-        setSelectedClientIds([card.clientId]);
+    setSelectedClientIds(prev => {
+      if (prev.includes(card.clientId)) {
+        return prev.filter(id => id !== card.clientId);
       }
+      const firstSelectedCard = orderedHandRef.current.find(c => prev.includes(c.clientId));
+      if (!firstSelectedCard || card.rank === firstSelectedCard.rank) {
+        return [...prev, card.clientId];
+      }
+      return [card.clientId];
+    });
+  }, [isMyTurn, hasDiscardedThisTurn]);
+
+  const handleTouchEnd = useCallback((e: React.TouchEvent, card: HandCard) => {
+    draggedIndexRef.current = null;
+    touchStartRef.current = null;
+    if (!touchHasMovedRef.current) {
+      e.preventDefault(); // Prevent synthetic mouse click
+      handleCardClick(card);
     }
-  };
+  }, [handleCardClick]);
 
   const handleDiscardClick = () => {
     if (selectedClientIds.length === 0) return;
+    hapticMedium();
     
     // Map clientIds back to actual Card objects and strip clientId
     const cardsToDiscard = orderedHand
       .filter(c => selectedClientIds.includes(c.clientId))
-      .map(({ clientId, ...card }) => card);
+      .map((c): CardType => {
+        const copy: Partial<HandCard> = { ...c };
+        delete copy.clientId;
+        return copy as CardType;
+      });
 
     if (cardsToDiscard.length === 1) {
       onDiscard(cardsToDiscard[0]);
@@ -871,7 +1022,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   };
 
   const shareRoomCode = async () => {
-    const isNative = !!(window as any).Capacitor;
+    const isNative = !!(window as unknown as { Capacitor?: unknown }).Capacitor;
     let origin = window.location.origin;
     if (origin.includes('capacitor') || (origin.includes('localhost') && !origin.includes('5173'))) {
       origin = 'https://fivecards.onrender.com';
@@ -993,8 +1144,8 @@ export const GameTable: React.FC<GameTableProps> = ({
     return <AvatarImage picId={avatarPic} name={name} className="mm-avatar-img" />;
   };
 
-  // Read once; the felt only changes on profile save (not mid-game).
-  const selectedFelt = useMemo(() => localStorage.getItem('selected_table_felt') || 'emerald_green', []);
+  // ── Early-return guard after all hooks ────────────────
+  if (!players || players.length === 0) return null;
 
   return (
     <div className={`game-table-container felt-${selectedFelt}`}>
@@ -1049,10 +1200,11 @@ export const GameTable: React.FC<GameTableProps> = ({
           {activePlayer && (
             <div className={`hud-pill turn-pill ${isMyTurn ? 'my-turn' : 'opponent-turn'}`}>
               <span className="turn-indicator-dot" />
-              <svg className={`hud-svg-icon clock-icon ${isMyTurn && timeLeft !== null && timeLeft <= 15 ? 'warning-speed' : ''}`} width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="10" />
-                <polyline points="12 6 12 12 16 14" />
-              </svg>
+              <TurnTimerClockIcon
+                turnStartedAt={currentRound?.turnStartedAt}
+                serverTime={currentRound?.serverTime}
+                active={status === 'IN_PROGRESS' && isMyTurn && !!currentRound && !currentRound.roundEnded}
+              />
               <span className="pill-value">
                 {isMyTurn ? 'Your Turn' : `${activePlayer.name}'s Turn`}
               </span>
@@ -1244,11 +1396,13 @@ export const GameTable: React.FC<GameTableProps> = ({
                   key={opp.id}
                   opp={opp}
                   isOpponentTurn={!!isOpponentTurn}
-                  timeLeft={timeLeft}
+                  turnStartedAt={status === 'IN_PROGRESS' ? currentRound?.turnStartedAt : null}
+                  serverTime={status === 'IN_PROGRESS' ? currentRound?.serverTime : null}
                   speaking={!!(speakingStates[opp.id] && isVoiceEnabled)}
                   activeReaction={activeReactions[opp.id]}
                   revealHands={revealHands}
                   selectedBack={selectedBack}
+                  cardGlowEnabled={cardGlowEnabled}
                   jokerRank={currentRound?.jokerRank || null}
                   avatarPic={getAvatarPic(opp, currentPlayerId)}
                 />
@@ -1265,11 +1419,13 @@ export const GameTable: React.FC<GameTableProps> = ({
                   key={opp.id}
                   opp={opp}
                   isOpponentTurn={!!isOpponentTurn}
-                  timeLeft={timeLeft}
+                  turnStartedAt={status === 'IN_PROGRESS' ? currentRound?.turnStartedAt : null}
+                  serverTime={status === 'IN_PROGRESS' ? currentRound?.serverTime : null}
                   speaking={!!(speakingStates[opp.id] && isVoiceEnabled)}
                   activeReaction={activeReactions[opp.id]}
                   revealHands={revealHands}
                   selectedBack={selectedBack}
+                  cardGlowEnabled={cardGlowEnabled}
                   jokerRank={currentRound?.jokerRank || null}
                   avatarPic={getAvatarPic(opp, currentPlayerId)}
                 />
@@ -1288,7 +1444,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   className={`joker-display ${tutorialActive && tutorialSteps[tutorialStep].targetClass === 'joker-display' ? 'tutorial-highlight' : ''}`}
                 >
                   <span className="joker-label">Joker Rank</span>
-                  <Card card={currentRound.jokerCard} className={`mini-card ${_cardGlowEnabled ? 'joker-glow' : ''}`} jokerRank={currentRound?.jokerRank} />
+                  <Card card={currentRound.jokerCard} className={`mini-card ${cardGlowEnabled ? 'joker-glow' : ''}`} jokerRank={currentRound?.jokerRank} cardBack={selectedBack} glowEnabled={cardGlowEnabled} />
                   <span style={{ fontSize: '0.65rem', color: 'var(--color-gold)', fontWeight: 800 }}>
                     ★ {currentRound.jokerRank}s are Jokers
                   </span>
@@ -1301,7 +1457,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   onClick={() => { if (isMyTurn && hasDiscardedThisTurn && needsToDraw) handleDraw(false); }}
                 >
                   <span className="pile-label">Deck</span>
-                  <Card isBack={true} />
+                  <Card isBack={true} cardBack={selectedBack} glowEnabled={cardGlowEnabled} />
                   <div className="card-pile-count">{currentRound.drawPileSize}</div>
                 </div>
 
@@ -1318,7 +1474,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                   {currentRound.discardPile && currentRound.discardPile.length > 0 ? (
                     <div className={`discard-cards-stack ${drawableDiscardCard ? 'has-prev' : ''}`}>
                       {drawableDiscardCard && (
-                        <div className="previous-discard-card"><Card card={drawableDiscardCard} jokerRank={currentRound?.jokerRank} /></div>
+                        <div className="previous-discard-card"><Card card={drawableDiscardCard} jokerRank={currentRound?.jokerRank} cardBack={selectedBack} glowEnabled={cardGlowEnabled} /></div>
                       )}
                       <div 
                         className={`top-discard-card ${discardDirectionClass}`}
@@ -1328,6 +1484,8 @@ export const GameTable: React.FC<GameTableProps> = ({
                           card={currentRound.discardPile[currentRound.discardPile.length - 1]} 
                           className={`rot-${currentRound.discardPile.length % 6}`} 
                           jokerRank={currentRound?.jokerRank}
+                          cardBack={selectedBack}
+                          glowEnabled={cardGlowEnabled}
                         />
                       </div>
                     </div>
@@ -1461,41 +1619,11 @@ export const GameTable: React.FC<GameTableProps> = ({
         <div className="hand-instructions-wrapper">
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <div className={`avatar-wrapper${isMyTurn && status === 'IN_PROGRESS' ? ' my-turn-active' : ''}`} style={{ flexShrink: 0 }}>
-              {isMyTurn && status === 'IN_PROGRESS' && (
-                <svg 
-                  className="timer-progress-ring" 
-                  viewBox="0 0 44 44" 
-                  style={{ 
-                    position: 'absolute', 
-                    inset: '-3px', 
-                    transform: 'rotate(-90deg)', 
-                    overflow: 'visible', 
-                    pointerEvents: 'none', 
-                    filter: `drop-shadow(0 0 4px ${timeLeft !== null && timeLeft <= 15 ? 'var(--color-red)' : 'var(--color-green)'})` 
-                  }}
-                >
-                  <circle
-                    cx="22"
-                    cy="22"
-                    r="19"
-                    stroke="rgba(255, 255, 255, 0.08)"
-                    strokeWidth="2"
-                    fill="transparent"
-                  />
-                  <circle
-                    cx="22"
-                    cy="22"
-                    r="19"
-                    stroke={timeLeft !== null && timeLeft <= 15 ? 'var(--color-red)' : 'var(--color-green)'}
-                    strokeWidth="2.5"
-                    fill="transparent"
-                    strokeDasharray="119.38"
-                    strokeDashoffset={119.38 * (1 - (timeLeft ?? 60) / 60)}
-                    strokeLinecap="round"
-                    style={{ transition: 'stroke-dashoffset 1s linear' }}
-                  />
-                </svg>
-              )}
+              <TurnTimerRing
+                turnStartedAt={currentRound?.turnStartedAt}
+                serverTime={currentRound?.serverTime}
+                active={isMyTurn && status === 'IN_PROGRESS' && !!currentRound && !currentRound.roundEnded}
+              />
               <div className={`player-hud-avatar-ring${isMyTurn && status === 'IN_PROGRESS' ? ' my-turn-active' : ''}`} style={{ borderColor: 'var(--color-cyan)' }}>
                 <span className="player-hud-avatar-crest">
                   {getActiveDisplayAvatar()}
@@ -1510,11 +1638,11 @@ export const GameTable: React.FC<GameTableProps> = ({
               {!isSpectator && !isMyTurn && status === 'IN_PROGRESS' && `Waiting for ${activePlayer ? activePlayer.name : ''}'s turn...`}
             </div>
           </div>
-          {isMyTurn && timeLeft !== null && status === 'IN_PROGRESS' && (
-            <div className={`hand-instructions-timer ${timeLeft <= 15 ? 'warning' : ''}`}>
-              ⏱️ {timeLeft}s
-            </div>
-          )}
+          <TurnTimerBadge
+            turnStartedAt={currentRound?.turnStartedAt}
+            serverTime={currentRound?.serverTime}
+            active={isMyTurn && status === 'IN_PROGRESS' && !!currentRound && !currentRound.roundEnded}
+          />
         </div>
 
         {isSpectator ? (
@@ -1555,9 +1683,10 @@ export const GameTable: React.FC<GameTableProps> = ({
               </div>
             )}
             {orderedHand.map((c, idx) => {
-              const selected = isCardSelected(c);
-              // Dim cards of a different rank when some cards are already selected
-              const firstSelectedCard = orderedHand.find(card => selectedClientIds.includes(card.clientId));
+              const selected = selectedClientIds.includes(c.clientId);
+              const firstSelectedCard = selectedClientIds.length > 0
+                ? orderedHand.find(card => selectedClientIds.includes(card.clientId))
+                : undefined;
               const sameRankAsSelection = !firstSelectedCard || c.rank === firstSelectedCard.rank;
 
               const topDiscard = currentRound?.discardPile && currentRound.discardPile.length > 0 
@@ -1573,7 +1702,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 return disp1 === disp2;
               };
 
-              const isCardJoker = (card: any) => {
+              const isCardJoker = (card: CardType) => {
                 if (!card) return false;
                 const jr = currentRound?.jokerRank;
                 return !!(card.joker || (card.rank && jr && card.rank.toString().toUpperCase() === jr.toString().toUpperCase()));
@@ -1584,25 +1713,28 @@ export const GameTable: React.FC<GameTableProps> = ({
                 (isCardJoker(c) && isCardJoker(topDiscard))
               ));
 
+              const cardClassName = [
+                isMyTurn && !hasDiscardedThisTurn && isMatch && cardGlowEnabled ? 'joker-glow' : '',
+                isMyTurn && !hasDiscardedThisTurn && !sameRankAsSelection && selectedClientIds.length > 0 ? 'card-dimmed' : ''
+              ].join(' ').trim();
+
               return (
-                <Card
+                <HandCardItem
                   key={c.clientId}
                   card={c}
+                  index={idx}
                   selected={selected}
-                  className={[
-                    isMyTurn && !hasDiscardedThisTurn && isMatch && _cardGlowEnabled ? 'joker-glow' : '',
-                    isMyTurn && !hasDiscardedThisTurn && !sameRankAsSelection && selectedClientIds.length > 0 ? 'card-dimmed' : ''
-                  ].join(' ').trim()}
-                  onClick={() => handleCardClick(c)}
+                  className={cardClassName}
                   jokerRank={currentRound?.jokerRank}
-                  draggable={true}
-                  onDragStart={(e) => handleDragStart(e, idx)}
-                  onDragOver={(e) => handleDragOver(e, idx)}
+                  cardBack={selectedBack}
+                  glowEnabled={cardGlowEnabled}
+                  onCardClick={handleCardClick}
+                  onDragStartIdx={handleDragStart}
+                  onDragOverIdx={handleDragOver}
                   onDragEnd={handleDragEnd}
-                  onTouchStart={(e) => handleTouchStart(e, idx)}
+                  onTouchStartIdx={handleTouchStart}
                   onTouchMove={handleTouchMove}
-                  onTouchEnd={(e) => handleTouchEnd(e, c)}
-                  dataIndex={idx}
+                  onTouchEndCard={handleTouchEnd}
                 />
               );
             })}
@@ -1649,7 +1781,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       {/* Declare Confirmation Modal */}
       {showDeclareConfirm && (
         <div className="modal-overlay" onClick={() => setShowDeclareConfirm(false)}>
-          <div className="modal-content glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '320px', textAlign: 'center', padding: '24px' }}>
+          <div className="modal-content glass-panel app-sheet-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: '320px', textAlign: 'center', padding: '24px' }}>
             <h2 style={{ marginBottom: '16px', fontSize: '1.4rem' }}>Confirm Declare</h2>
             <p style={{ marginBottom: '24px', color: 'var(--color-text-muted)', fontSize: '1rem' }}>
               Are you sure you want to declare? If no one has lower points, you'll get 80 penalty!
@@ -1665,6 +1797,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               <button
                 className="btn-danger"
                 onClick={() => {
+                  hapticMedium();
                   setShowDeclareConfirm(false);
                   onTick();
                 }}
@@ -1680,7 +1813,7 @@ export const GameTable: React.FC<GameTableProps> = ({
       {/* Leave Confirmation Modal */}
       {showLeaveConfirm && (
         <div className="modal-overlay" onClick={() => setShowLeaveConfirm(false)}>
-          <div className="modal-content glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '320px', textAlign: 'center', padding: '24px' }}>
+          <div className="modal-content glass-panel app-sheet-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: '320px', textAlign: 'center', padding: '24px' }}>
             <h2 style={{ marginBottom: '16px', fontSize: '1.4rem' }}>Leave Game?</h2>
             <p style={{ marginBottom: '24px', color: 'var(--color-text-muted)', fontSize: '1rem' }}>
               Are you sure you want to leave the game? Your current progress will be lost.
@@ -1853,6 +1986,8 @@ export const GameTable: React.FC<GameTableProps> = ({
               value={chatInput}
               onChange={e => setChatInput(e.target.value)}
               placeholder="Type a message..."
+              enterKeyHint="send"
+              autoComplete="off"
               maxLength={200}
               style={{
                 flex: 1, background: 'rgba(255,255,255,0.03)', border: '1px solid rgba(255,255,255,0.08)',

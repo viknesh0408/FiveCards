@@ -44,7 +44,9 @@ public class GamePersistenceService {
                 game.getMaxRounds(),
                 game.getWinnerId(),
                 game.isMultiplayer(),
-                game.getHostId()
+                game.getHostId(),
+                game.getGameMode() != null ? game.getGameMode() : "ROOM",
+                game.getNextRoundStartIndex()
         );
 
         List<PlayerEntity> playerEntities = new ArrayList<>();
@@ -180,6 +182,8 @@ public class GamePersistenceService {
         game.setWinnerId(gameEntity.getWinnerId());
         game.setMultiplayer(gameEntity.isMultiplayer());
         game.setHostId(gameEntity.getHostId());
+        game.setGameMode(gameEntity.getGameMode() != null ? gameEntity.getGameMode() : "ROOM");
+        game.setNextRoundStartIndex(gameEntity.getNextRoundStartIndex());
         game.setPlayers(players);
         game.setRounds(rounds.stream().filter(Round::isRoundEnded).collect(Collectors.toList()));
 
@@ -200,6 +204,8 @@ public class GamePersistenceService {
         activeGame.setWinnerId(game.getWinnerId());
         activeGame.setMultiplayer(game.isMultiplayer());
         activeGame.setHostId(game.getHostId());
+        activeGame.setGameMode(game.getGameMode());
+        activeGame.setNextRoundStartIndex(game.getNextRoundStartIndex());
 
         return activeGame;
     }

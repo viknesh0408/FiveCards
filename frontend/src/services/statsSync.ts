@@ -48,7 +48,7 @@ export async function pushStats(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-  } catch (_) {
+  } catch {
     // Silently swallow — offline or backend unavailable
   }
 }
@@ -111,7 +111,7 @@ export async function pullAndMergeStats(
     const mergedHistory = mergeMatchHistory(localHistory, remoteHistory);
 
     return { stats: merged, history: mergedHistory };
-  } catch (_) {
+  } catch {
     // Network error, backend offline — return null, caller falls back to local
     return null;
   }
@@ -131,7 +131,9 @@ function mergeRecentForm(
   let remote: ('W' | 'L')[] = [];
   try {
     if (remoteJson) remote = JSON.parse(remoteJson) as ('W' | 'L')[];
-  } catch (_) {}
+  } catch {
+    // ignore malformed remote form JSON
+  }
   // Use whichever has more entries
   return remote.length >= local.length ? remote : local;
 }
@@ -139,7 +141,9 @@ function mergeRecentForm(
 function parseHistory(json: string | null | undefined): MatchHistoryEntry[] {
   try {
     if (json) return JSON.parse(json) as MatchHistoryEntry[];
-  } catch (_) {}
+  } catch {
+    // ignore malformed history JSON
+  }
   return [];
 }
 

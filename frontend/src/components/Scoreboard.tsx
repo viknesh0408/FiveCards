@@ -1,6 +1,7 @@
 import React from 'react';
 import type { SanitizedGame } from '../hooks/useWebSocket';
 import { AvatarImage } from './AvatarImage';
+import { getAvatarPic } from '../utils/gameHelpers';
 
 interface ScoreboardProps {
   gameState: SanitizedGame;
@@ -8,30 +9,12 @@ interface ScoreboardProps {
   onClose?: () => void;
 }
 
-export const Scoreboard: React.FC<ScoreboardProps> = ({ gameState, currentPlayerId, onClose }) => {
+export const Scoreboard = React.memo<ScoreboardProps>(({ gameState, currentPlayerId, onClose }) => {
   const { players, currentRound } = gameState;
   if (!players) return null;
 
   // Sort players by total score ascending (best score first)
   const sortedPlayers = [...players].sort((a, b) => a.totalScore - b.totalScore);
-
-  const getAvatarPic = (player: any): string | null => {
-    if (player.avatarPic && player.avatarPic !== 'none') {
-      return player.avatarPic;
-    }
-    if (player.id === currentPlayerId) {
-      const pic = localStorage.getItem('selected_avatar_pic');
-      return pic && pic !== 'none' ? pic : null;
-    }
-    if (player.isAi) {
-      const name = player.name || '';
-      const numMatch = name.match(/\d+/);
-      const index = numMatch ? parseInt(numMatch[0], 10) : (player.id ? player.id.charCodeAt(0) : 0);
-      const botAvatars = ['panda', 'fox', 'cat', 'alien', 'monkey', 'unicorn', 'dragon'];
-      return botAvatars[(index - 1 + botAvatars.length) % botAvatars.length];
-    }
-    return null;
-  };
 
   return (
     <div className="side-scoreboard glass-panel">
@@ -63,7 +46,7 @@ export const Scoreboard: React.FC<ScoreboardProps> = ({ gameState, currentPlayer
                   #{index + 1}
                 </span>
                 <div className="scoreboard-avatar-wrap" style={{ width: '22px', height: '22px', borderRadius: '50%', overflow: 'hidden', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, background: 'rgba(255,255,255,0.05)', border: '1px solid var(--color-cyan)' }}>
-                  <AvatarImage picId={getAvatarPic(p)} name={p.name} />
+                  <AvatarImage picId={getAvatarPic(p, currentPlayerId)} name={p.name} />
                 </div>
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', color: isSelf ? '#ffffff' : 'rgba(255,255,255,0.8)', display: 'inline-flex', alignItems: 'center', gap: '4px', minWidth: 0 }}>
                   {isLeader && <span style={{ marginRight: '2px', filter: 'drop-shadow(0 0 4px var(--color-gold-glow))' }}>👑</span>}
@@ -91,4 +74,4 @@ export const Scoreboard: React.FC<ScoreboardProps> = ({ gameState, currentPlayer
       })}
     </div>
   );
-};
+});

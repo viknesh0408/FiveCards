@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   initDailyState,
   claimDailyReward,
@@ -7,6 +7,7 @@ import {
   getDailyRewardsForState,
 } from '../utils/dailySystem';
 import type { DailyState, DailyReward } from '../utils/dailySystem';
+import { hapticMedium } from '../utils/haptics';
 
 interface DailyPanelProps {
   onBack: () => void;
@@ -17,10 +18,6 @@ export const DailyPanel: React.FC<DailyPanelProps> = ({ onBack, onStateChange })
   const [state, setState] = useState<DailyState>(() => initDailyState());
   const [claimingId, setClaimingId] = useState<string | null>(null);
 
-  useEffect(() => {
-    setState(initDailyState());
-  }, []);
-
   // Cycle display day (1-7) and cycle number
   const displayDay = ((state.streakDay - 1) % 7) + 1;
   const cycleNum = Math.floor((state.streakDay - 1) / 7) + 1;
@@ -28,6 +25,7 @@ export const DailyPanel: React.FC<DailyPanelProps> = ({ onBack, onStateChange })
 
   const handleClaimReward = () => {
     if (state.todayRewardClaimed) return;
+    hapticMedium();
     setClaimingId('reward');
     const newState = claimDailyReward();
     setState(newState);
@@ -36,6 +34,7 @@ export const DailyPanel: React.FC<DailyPanelProps> = ({ onBack, onStateChange })
   };
 
   const handleClaimMission = (id: string) => {
+    hapticMedium();
     setClaimingId(id);
     const newState = claimMission(id);
     setState(newState);

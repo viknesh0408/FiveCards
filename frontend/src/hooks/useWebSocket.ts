@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { Client } from '@stomp/stompjs';
-import type { Card } from '../utils/gameHelpers';
+import type { AiLevel, Card } from '../utils/gameHelpers';
 import {
   createLocalGame,
+  resetLocalGame,
   startNextRound as startNextRoundLocal,
   drawCard as drawCardLocal,
   discardCard as discardCardLocal,
@@ -27,6 +28,7 @@ export interface SanitizedPlayer {
   totalScore: number;
   ready: boolean;
   declaredTick: boolean;
+  disconnected?: boolean;
   avatar: string | null;
   avatarPic: string | null;
 }
@@ -53,6 +55,7 @@ export interface SanitizedRound {
   hasDiscardedThisTurn: boolean;
   cardsDiscardedThisTurn: number;
   turnStartedAt: number | null;
+  serverTime?: number | null;
   firstTurnCompleted: boolean;
   playerScores: Record<string, number>;
 }
@@ -85,7 +88,7 @@ const getUrls = () => {
     if (cleanUrl.endsWith('/')) {
       cleanUrl = cleanUrl.slice(0, -1);
     }
-    let wsUrl = '';
+    let wsUrl: string;
     if (cleanUrl.startsWith('https://')) {
       wsUrl = cleanUrl.replace('https://', 'wss://') + '/ws-game';
     } else if (cleanUrl.startsWith('http://')) {
@@ -108,7 +111,7 @@ const getUrls = () => {
   }
 
   const hostname = window.location.hostname;
-  const isNative = !!(window as any).Capacitor;
+  const isNative = !!(window as unknown as { Capacitor?: unknown }).Capacitor;
 
   if (isNative) {
     return {
@@ -180,6 +183,7 @@ const sanitizeLocalGame = (localGame: LocalGame, playerId: string): SanitizedGam
       hasDiscardedThisTurn: localGame.currentRound.hasDiscardedThisTurn,
       cardsDiscardedThisTurn: localGame.currentRound.cardsDiscardedThisTurn,
       turnStartedAt: localGame.currentRound.turnStartedAt,
+      serverTime: Date.now(),
       firstTurnCompleted: localGame.currentRound.firstTurnCompleted,
       playerScores: localGame.currentRound.playerScores
     } : null,
@@ -205,6 +209,10 @@ const sanitizeLocalGame = (localGame: LocalGame, playerId: string): SanitizedGam
 
 export const useWebSocket = () => {
   const [gameState, setGameState] = useState<SanitizedGame | null>(null);
+  const gameStateRef = useRef<SanitizedGame | null>(null);
+  useEffect(() => {
+    gameStateRef.current = gameState;
+  }, [gameState]);
   const [connected, setConnected] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [latestReaction, setLatestReaction] = useState<{ playerId: string; emoji: string; id: string } | null>(null);
@@ -225,7 +233,7 @@ export const useWebSocket = () => {
   const localGameRef = useRef<LocalGame | null>(null);
   const aiTurnStartedRef = useRef<string | null>(null);
 
-  const connectRef = useRef<any>(null);
+  const connectRef = useRef<((gameId: string, playerId: string, isSpectator?: boolean, isOfflineOption?: boolean, isReconnectAttempt?: boolean) => void) | null>(null);
   /** Set to true when the hook unmounts — abort guards read this to stop mid-flight AI turns. */
   const isUnmountedRef = useRef<boolean>(false);
 
@@ -298,8 +306,6 @@ export const useWebSocket = () => {
   }, []);
 
   const connect = useCallback((gameId: string, playerId: string, isSpectator = false, isOfflineOption = false, isReconnectAttempt = false) => {
-    connectRef.current = connect;
-
     if (!isReconnectAttempt) {
       if (countdownIntervalRef.current) {
         clearInterval(countdownIntervalRef.current);
@@ -328,21 +334,22 @@ export const useWebSocket = () => {
           const game = JSON.parse(savedLocalGame);
           localGameRef.current = game;
           setGameState(sanitizeLocalGame(game, playerId));
-        } catch (_) {
+        } catch {
           localStorage.removeItem('localGameState');
-          // Re-create if parse fails
           const maxRounds = parseInt(localStorage.getItem('offline_maxRounds') || '10');
           const aiCount = parseInt(localStorage.getItem('offline_aiCount') || '3');
+          const aiLevel = (localStorage.getItem('offline_aiLevel') as AiLevel) || 'MEDIUM';
           const playerName = localStorage.getItem('offline_playerName') || 'Player';
-          const game = createLocalGame(maxRounds, aiCount, playerName, playerId);
+          const game = createLocalGame(maxRounds, aiCount, playerName, playerId, aiLevel);
           startNextRoundLocal(game);
           saveAndBroadcastLocalGame(game);
         }
       } else {
         const maxRounds = parseInt(localStorage.getItem('offline_maxRounds') || '10');
         const aiCount = parseInt(localStorage.getItem('offline_aiCount') || '3');
+        const aiLevel = (localStorage.getItem('offline_aiLevel') as AiLevel) || 'MEDIUM';
         const playerName = localStorage.getItem('offline_playerName') || 'Player';
-        const game = createLocalGame(maxRounds, aiCount, playerName, playerId);
+        const game = createLocalGame(maxRounds, aiCount, playerName, playerId, aiLevel);
         startNextRoundLocal(game);
         saveAndBroadcastLocalGame(game);
       }
@@ -369,36 +376,7 @@ export const useWebSocket = () => {
           countdownIntervalRef.current = null;
         }
 
-        // 1. Subscribe to public state channel
-        client.subscribe(`/topic/game/${gameId}/state`, (message) => {
-          if (stompClientRef.current !== client) return;
-          const rawGame = JSON.parse(message.body);
-          const updatedGame: SanitizedGame = {
-            ...rawGame,
-            isMultiplayer: rawGame.isMultiplayer !== undefined ? rawGame.isMultiplayer : !!rawGame.multiplayer
-          };
-          setGameState(prev => {
-            if (!prev) return updatedGame;
-            const updatedPlayers = updatedGame.players.map(p => {
-              if (p.id === playerId) {
-                const prevMe = prev.players.find(pm => pm.id === playerId);
-                const shouldMerge = (!p.hand || p.hand.length === 0) &&
-                                    p.cardCount > 0 &&
-                                    prevMe?.hand &&
-                                    prevMe.hand.length > 0 &&
-                                    prev.currentRoundNumber === updatedGame.currentRoundNumber &&
-                                    updatedGame.status === 'IN_PROGRESS';
-                if (shouldMerge) {
-                  return { ...p, hand: prevMe.hand };
-                }
-              }
-              return p;
-            });
-            return { ...updatedGame, players: updatedPlayers };
-          });
-        });
-
-        // 2. Subscribe to private hand/spectator channel
+        // Subscribe to private hand/spectator channel (already carries full sanitized game state)
         const privateChannel = isSpectator
           ? `/topic/game/${gameId}/spectator/${playerId}`
           : `/topic/game/${gameId}/player/${playerId}`;
@@ -505,6 +483,10 @@ export const useWebSocket = () => {
     client.activate();
   }, [disconnectSocket, handleDisconnectOrClose]);
 
+  useEffect(() => {
+    connectRef.current = connect;
+  }, [connect]);
+
   // Clean up on unmount
   useEffect(() => {
     return () => {
@@ -573,18 +555,17 @@ export const useWebSocket = () => {
       // 3. Draw
       if (botRound.hasDiscardedThisTurn && botRound.needsToDraw) {
         const drawFromDiscard = botShouldDrawFromDiscard(botPlayer, botRound);
-        try {
-          drawCardLocal(game, botPlayer.id, drawFromDiscard);
-          if (!isUnmountedRef.current) saveAndBroadcastLocalGame(game);
-          
-          // 4. End Turn
-          await new Promise(resolve => setTimeout(resolve, 800));
-          if (isUnmountedRef.current) return;
-          endTurnLocal(game, botPlayer.id);
-          if (!isUnmountedRef.current) saveAndBroadcastLocalGame(game);
-        } catch (_) {
-          // Empty draw pile ends round, ignore draw error
+        const drawn = drawCardLocal(game, botPlayer.id, drawFromDiscard);
+        if (!isUnmountedRef.current) saveAndBroadcastLocalGame(game);
+        if (!drawn || game.currentRound?.roundEnded || game.status !== 'IN_PROGRESS') {
+          return;
         }
+
+        // 4. End Turn
+        await new Promise(resolve => setTimeout(resolve, 800));
+        if (isUnmountedRef.current) return;
+        endTurnLocal(game, botPlayer.id);
+        if (!isUnmountedRef.current) saveAndBroadcastLocalGame(game);
         return;
       }
     };
@@ -593,7 +574,7 @@ export const useWebSocket = () => {
   }, [gameState, isOffline]);
 
   // Publish action helper
-  const sendAction = useCallback((type: string, payload: any = {}) => {
+  const sendAction = useCallback((type: string, payload: Record<string, unknown> = {}) => {
     if (!stompClientRef.current || !connected) {
       console.warn('STOMP client not connected');
       return;
@@ -620,8 +601,8 @@ export const useWebSocket = () => {
     try {
       fn(game);
       saveAndBroadcastLocalGame(game);
-    } catch (e: any) {
-      setError(e.message);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? e.message : String(e));
       setTimeout(() => setError(null), 4000);
     }
   }, []);
@@ -705,14 +686,7 @@ export const useWebSocket = () => {
     if (isOffline) {
       const game = localGameRef.current;
       if (game) {
-        game.currentRoundNumber = 0;
-        game.winnerId = null;
-        game.rounds = [];
-        for (const p of game.players) {
-          p.totalScore = 0;
-          p.roundScore = 0;
-        }
-        startNextRoundLocal(game);
+        resetLocalGame(game);
         saveAndBroadcastLocalGame(game);
       }
       return;
@@ -792,8 +766,9 @@ export const useWebSocket = () => {
 
       // Trigger interactive mock AI chat responses!
       setTimeout(() => {
-        if (!gameState) return;
-        const aiPlayers = gameState.players.filter(p => p.isAi);
+        const current = gameStateRef.current;
+        if (!current || isUnmountedRef.current) return;
+        const aiPlayers = current.players.filter(p => p.isAi);
         if (aiPlayers.length > 0) {
           const randomAi = aiPlayers[Math.floor(Math.random() * aiPlayers.length)];
           const aiPhrases = [
@@ -825,7 +800,7 @@ export const useWebSocket = () => {
     }
 
     stompClientRef.current.publish({
-      destination: `/topic/game/${gameIdRef.current}/chat`,
+      destination: `/app/game/${gameIdRef.current}/chat`,
       body: JSON.stringify({
         id: Math.random().toString(36).substring(2, 9),
         playerId: playerIdRef.current,
@@ -834,7 +809,7 @@ export const useWebSocket = () => {
         timestamp: Date.now(),
       }),
     });
-  }, [connected, isOffline, gameState]);
+  }, [connected, isOffline]);
 
   return {
     gameState,

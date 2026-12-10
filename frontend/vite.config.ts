@@ -9,12 +9,20 @@ export default defineConfig({
     port: 5173,
   },
   build: {
-    chunkSizeWarningLimit: 2000, // Silence warning for files up to 2MB
+    target: 'es2022',
+    sourcemap: false,
+    cssMinify: true,
+    chunkSizeWarningLimit: 2000,
     rollupOptions: {
       output: {
         manualChunks(id) {
           if (id.includes('node_modules')) {
-            // Put all external libraries (agora, react, stomp) in a separate vendor chunk
+            if (id.includes('react-dom') || id.includes('/react/')) {
+              return 'react-vendor';
+            }
+            if (id.includes('@stomp')) {
+              return 'stomp-vendor';
+            }
             return 'vendor';
           }
         }

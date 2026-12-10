@@ -1,16 +1,31 @@
+// Cache noise buffers per AudioContext & duration so sound triggers avoid per-call allocations
+const noiseBufferCache = new WeakMap<AudioContext, Map<number, AudioBuffer>>();
+
+const getNoiseBuffer = (ctx: AudioContext, durationSec: number): AudioBuffer => {
+  let ctxMap = noiseBufferCache.get(ctx);
+  if (!ctxMap) {
+    ctxMap = new Map();
+    noiseBufferCache.set(ctx, ctxMap);
+  }
+  const bufferSize = Math.max(1, Math.floor(ctx.sampleRate * durationSec));
+  let cached = ctxMap.get(bufferSize);
+  if (!cached) {
+    cached = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+    const data = cached.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    ctxMap.set(bufferSize, cached);
+  }
+  return cached;
+};
+
 const playCardSlide = (ctx: AudioContext) => {
   const now = ctx.currentTime;
   
-  // 1. Soft paper friction (using Pink/White Noise with a low-pass filter)
-  const bufferSize = ctx.sampleRate * 0.22; // 220ms slide
-  const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-  const data = buffer.getChannelData(0);
-  for (let i = 0; i < bufferSize; i++) {
-    data[i] = Math.random() * 2 - 1;
-  }
-  
+  // 1. Soft paper friction (reuses cached white noise buffer with bandpass + lowpass filter)
   const noise = ctx.createBufferSource();
-  noise.buffer = buffer;
+  noise.buffer = getNoiseBuffer(ctx, 0.22);
   
   // Bandpass filter to isolate the paper rustling frequency
   const filter = ctx.createBiquadFilter();
@@ -55,15 +70,8 @@ const playCardDiscard = (ctx: AudioContext) => {
   thumpOsc.stop(now + 0.14);
 
   // 2. High-frequency "Snap" / "Flap" (card body bending/releasing)
-  const snapBufferSize = ctx.sampleRate * 0.07; // 70ms
-  const snapBuffer = ctx.createBuffer(1, snapBufferSize, ctx.sampleRate);
-  const snapData = snapBuffer.getChannelData(0);
-  for (let i = 0; i < snapBufferSize; i++) {
-    snapData[i] = Math.random() * 2 - 1;
-  }
-  
   const snapNoise = ctx.createBufferSource();
-  snapNoise.buffer = snapBuffer;
+  snapNoise.buffer = getNoiseBuffer(ctx, 0.07);
   
   const snapFilter = ctx.createBiquadFilter();
   snapFilter.type = 'bandpass';
@@ -81,15 +89,8 @@ const playCardDiscard = (ctx: AudioContext) => {
   snapNoise.start(now);
   
   // 3. Card surface friction (the final slide as it settles on felt)
-  const slideBufferSize = ctx.sampleRate * 0.13; // 130ms
-  const slideBuffer = ctx.createBuffer(1, slideBufferSize, ctx.sampleRate);
-  const slideData = slideBuffer.getChannelData(0);
-  for (let i = 0; i < slideBufferSize; i++) {
-    slideData[i] = Math.random() * 2 - 1;
-  }
-  
   const slideNoise = ctx.createBufferSource();
-  slideNoise.buffer = slideBuffer;
+  slideNoise.buffer = getNoiseBuffer(ctx, 0.13);
   
   const slideFilter = ctx.createBiquadFilter();
   slideFilter.type = 'lowpass';
@@ -131,14 +132,8 @@ const playShuffle = (ctx: AudioContext) => {
     thumpOsc.stop(time + 0.1);
     
     // Snap
-    const snapBufferSize = ctx.sampleRate * 0.06;
-    const snapBuffer = ctx.createBuffer(1, snapBufferSize, ctx.sampleRate);
-    const snapData = snapBuffer.getChannelData(0);
-    for (let j = 0; j < snapBufferSize; j++) {
-      snapData[j] = Math.random() * 2 - 1;
-    }
     const snapNoise = ctx.createBufferSource();
-    snapNoise.buffer = snapBuffer;
+    snapNoise.buffer = getNoiseBuffer(ctx, 0.06);
     
     const snapFilter = ctx.createBiquadFilter();
     snapFilter.type = 'bandpass';
@@ -232,14 +227,8 @@ const playPenaltySound = (ctx: AudioContext) => {
 
 const playUiClick = (ctx: AudioContext) => {
   const now = ctx.currentTime;
-  const bufferSize = ctx.sampleRate * 0.04; // 40ms very short click
-  const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-  const data = buffer.getChannelData(0);
-  for (let i = 0; i < bufferSize; i++) {
-    data[i] = Math.random() * 2 - 1;
-  }
   const noise = ctx.createBufferSource();
-  noise.buffer = buffer;
+  noise.buffer = getNoiseBuffer(ctx, 0.04);
   
   const filter = ctx.createBiquadFilter();
   filter.type = 'bandpass';
@@ -280,7 +269,8 @@ class SoundManager {
 
   private getContext(): AudioContext {
     if (!this.ctx) {
-      this.ctx = new (window.AudioContext || (window as any).webkitAudioContext)();
+      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      this.ctx = new AudioCtx();
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume();

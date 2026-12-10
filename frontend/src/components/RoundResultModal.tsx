@@ -1,32 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import type { SanitizedGame } from '../hooks/useWebSocket';
-import type { Card as CardType } from '../utils/gameHelpers';
 import { Card } from './Card';
 import { AvatarImage } from './AvatarImage';
-import { getAvatarPic } from '../utils/gameHelpers';
-
-const calculateHandValue = (hand?: CardType[] | null): number => {
-  if (!hand) return 0;
-  return hand.reduce((sum, c) => {
-    if (c.joker || !c.rank) return sum;
-    switch (c.rank) {
-      case 'ACE': return sum + 1;
-      case 'TWO': return sum + 2;
-      case 'THREE': return sum + 3;
-      case 'FOUR': return sum + 4;
-      case 'FIVE': return sum + 5;
-      case 'SIX': return sum + 6;
-      case 'SEVEN': return sum + 7;
-      case 'EIGHT': return sum + 8;
-      case 'NINE': return sum + 9;
-      case 'TEN': return sum + 10;
-      case 'JACK': return sum + 11;
-      case 'QUEEN': return sum + 12;
-      case 'KING': return sum + 13;
-      default: return sum;
-    }
-  }, 0);
-};
+import { getAvatarPic, calculateHandValue } from '../utils/gameHelpers';
 
 interface RoundResultModalProps {
   gameState: SanitizedGame;
@@ -67,7 +43,7 @@ export const RoundResultModal: React.FC<RoundResultModalProps> = ({
           const currentStreak = parseInt(localStorage.getItem('consecutive_correct_ticks') || '0') + 1;
           localStorage.setItem('consecutive_correct_ticks', currentStreak.toString());
           if (currentStreak === 3) {
-            setShowStreakCelebration(true);
+            setTimeout(() => setShowStreakCelebration(true), 0);
           }
         } else {
           localStorage.setItem('consecutive_correct_ticks', '0');
@@ -76,18 +52,17 @@ export const RoundResultModal: React.FC<RoundResultModalProps> = ({
     }
   }, [currentRound, players, currentPlayerId, maxRounds, currentRoundNumber]);
 
-  // Memoize flame particle positions — avoid recalculating random() on each render
+  // Memoize flame particle positions — deterministic pure layout per mount
   const flameParticles = useMemo(() => {
     if (isBatterySaver) return [];
     return Array.from({ length: 22 }).map((_, i) => ({
       key: i,
-      left: `${Math.random() * 100}%`,
-      animationDelay: `${Math.random() * 2.5}s`,
-      animationDuration: `${2 + Math.random() * 2}s`,
-      fontSize: `${1.2 + Math.random() * 1.5}rem`,
+      left: `${(i * 47 + 13) % 100}%`,
+      animationDelay: `${((i * 31) % 25) / 10}s`,
+      animationDuration: `${2 + ((i * 19) % 20) / 10}s`,
+      fontSize: `${1.2 + ((i * 17) % 15) / 10}rem`,
     }));
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isBatterySaver]); // positions are intentionally static per mount
+  }, [isBatterySaver]);
 
   if (!currentRound) return null;
 
@@ -129,7 +104,7 @@ export const RoundResultModal: React.FC<RoundResultModalProps> = ({
             
             // Calculate cards remaining
             const cardsLeft = p.hand ? p.hand.length : 0;
-            const handValue = calculateHandValue(p.hand);
+            const handValue = calculateHandValue(p.hand, currentRound?.jokerRank);
 
             let rowClass = '';
             if (isWinner) rowClass = 'winner-row';
@@ -181,7 +156,7 @@ export const RoundResultModal: React.FC<RoundResultModalProps> = ({
                   <div 
                     className="result-round-score"
                     style={{
-                      color: p.roundScore === 80 
+                      color: p.roundScore >= 80 
                         ? 'var(--color-red)' 
                         : p.roundScore === 0 
                           ? 'var(--color-green)' 
@@ -194,7 +169,7 @@ export const RoundResultModal: React.FC<RoundResultModalProps> = ({
                     This Round
                   </div>
                   {p.roundScore !== handValue && (
-                    <div style={{ fontSize: '0.7rem', color: 'var(--color-gold)', fontWeight: 600, marginTop: '2px' }}>
+                    <div style={{ fontSize: '0.7rem', color: p.roundScore >= 80 ? 'var(--color-red)' : 'var(--color-gold)', fontWeight: 600, marginTop: '2px' }}>
                       (Hand: {handValue} pts)
                     </div>
                   )}
@@ -214,7 +189,7 @@ export const RoundResultModal: React.FC<RoundResultModalProps> = ({
             <button className="btn-primary" style={{ margin: '0' }} onClick={onShowLeaderboard}>
               View Game Results
             </button>
-          ) : (gameState.isMultiplayer || (gameState as any).multiplayer) ? (
+          ) : (gameState.isMultiplayer || (gameState as typeof gameState & { multiplayer?: boolean }).multiplayer) ? (
             (() => {
               const isHost = gameState.hostId === currentPlayerId;
               if (isHost) {

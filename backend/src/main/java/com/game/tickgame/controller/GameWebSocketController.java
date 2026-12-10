@@ -6,6 +6,7 @@ import com.game.tickgame.model.*;
 import com.game.tickgame.service.AiEngine;
 import com.game.tickgame.service.GameEngine;
 import com.game.tickgame.service.GamePersistenceService;
+import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -71,6 +72,9 @@ public class GameWebSocketController {
 
             // Track that this player is connected
             connectedPlayers.add(playerId);
+            if (game.getDisconnectedPlayerIds() != null) {
+                game.getDisconnectedPlayerIds().remove(playerId);
+            }
             String sessionId = headerAccessor.getSessionId();
             if (sessionId != null) {
                 activePlayerSessions.put(playerId, sessionId);
@@ -197,6 +201,8 @@ public class GameWebSocketController {
 
                     case "END_GAME":
                         gameEngine.endGame(gameId);
+                        cancelTurnTimer(gameId);
+                        activeAiGames.remove(gameId);
                         break;
 
                     case "LEAVE":
@@ -228,8 +234,22 @@ public class GameWebSocketController {
     }
 
     @MessageMapping("/game/{gameId}/chat")
-    public void handleChat(@DestinationVariable String gameId, Map<String, String> payload) {
-        messagingTemplate.convertAndSend("/topic/game/" + gameId + "/chat", payload);
+    public void handleChat(@DestinationVariable String gameId, Map<String, Object> payload) {
+        if (payload == null) return;
+        Object rawMsg = payload.get("message");
+        if (rawMsg == null) return;
+        String text = rawMsg.toString().trim();
+        if (text.isEmpty()) return;
+        if (text.length() > 200) {
+            text = text.substring(0, 200);
+        }
+        Map<String, Object> sanitized = new java.util.HashMap<>();
+        sanitized.put("id", payload.getOrDefault("id", java.util.UUID.randomUUID().toString()));
+        sanitized.put("playerId", payload.getOrDefault("playerId", ""));
+        sanitized.put("playerName", payload.getOrDefault("playerName", "Player"));
+        sanitized.put("message", text);
+        sanitized.put("timestamp", System.currentTimeMillis());
+        messagingTemplate.convertAndSend("/topic/game/" + gameId + "/chat", (Object) sanitized);
     }
 
     private void broadcastGameState(Game game) {
@@ -365,6 +385,7 @@ public class GameWebSocketController {
 
                                     // If round ended due to deck exhaustion, stop
                                     if (rDraw.isRoundEnded() || game.getStatus() != GameStatus.IN_PROGRESS) {
+                                        cancelTurnTimer(gameId);
                                         activeAiGames.remove(gameId);
                                         return;
                                     }
@@ -629,6 +650,15 @@ public class GameWebSocketController {
                     connectedPlayers.remove(playerId);
                     activePlayerSessions.remove(playerId);
                     System.out.println("[DISCONNECT] Active session disconnected for player " + playerId + ". Scheduling 60s grace period.");
+                    Game liveGame = gameEngine.getGame(gameId);
+                    if (liveGame != null) {
+                        synchronized (liveGame) {
+                            if (liveGame.getPlayerById(playerId) != null && liveGame.getDisconnectedPlayerIds() != null) {
+                                liveGame.getDisconnectedPlayerIds().add(playerId);
+                                broadcastGameState(liveGame);
+                            }
+                        }
+                    }
                 } else {
                     System.out.println("[DISCONNECT] Old/Inactive session " + sessionId + " disconnected for player " + playerId + ". Ignoring.");
                     return;
@@ -652,6 +682,9 @@ public class GameWebSocketController {
                                 broadcastGameState(game);
                             }
                         } else {
+                            if (game.getDisconnectedPlayerIds() != null) {
+                                game.getDisconnectedPlayerIds().remove(playerId);
+                            }
                             System.out.println("[DISCONNECT] Client " + playerId + " successfully reconnected during 60s grace period.");
                         }
                     }
@@ -677,9 +710,18 @@ public class GameWebSocketController {
 
             // Remove the player from list
             game.getPlayers().remove(removedIndex);
+            connectedPlayers.remove(playerId);
+            activePlayerSessions.remove(playerId);
 
             // Save state
             gamePersistenceService.saveGame(game);
+
+            if (game.getPlayers().isEmpty()) {
+                cancelTurnTimer(gameId);
+                activeAiGames.remove(gameId);
+                gameEngine.removeGame(gameId);
+                return;
+            }
 
             // Check if multiplayer game should end
             if (game.isMultiplayer() && game.getStatus() != GameStatus.GAME_OVER && game.getStatus() != GameStatus.WAITING_FOR_PLAYERS) {
@@ -721,5 +763,10 @@ public class GameWebSocketController {
             broadcastGameState(game);
             triggerAiTurnIfNecessary(gameId);
         }
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        aiExecutor.shutdownNow();
     }
 }

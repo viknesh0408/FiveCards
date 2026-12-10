@@ -36,4 +36,10 @@ public class GameEntity {
 
     @Column(name = "host_id")
     private String hostId;
+
+    @Column(name = "game_mode")
+    private String gameMode = "ROOM";
+
+    @Column(name = "next_round_start_index")
+    private int nextRoundStartIndex = 0;
 }

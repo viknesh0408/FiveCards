@@ -1,12 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import {
   initDailyState,
-  getDailyState,
   purchaseShopItem,
   equipShopItem,
 } from '../utils/dailySystem';
 import type { DailyState } from '../utils/dailySystem';
 import { soundEffects } from '../utils/soundEffects';
+import { hapticMedium, hapticSelection } from '../utils/haptics';
 import { AvatarImage } from './AvatarImage';
 
 interface ShopItem {
@@ -63,13 +63,10 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({ onBack, onStateChange }) =
   const [activeTab, setActiveTab] = useState<'cardBacks' | 'avatars' | 'tableFelts'>('cardBacks');
   const [buyingId, setBuyingId] = useState<string | null>(null);
 
-  useEffect(() => {
-    setState(getDailyState());
-  }, []);
-
   const handlePurchase = (item: ShopItem) => {
     const balance = state.coins;
     if (balance < item.price) return;
+    hapticMedium();
     setBuyingId(item.id);
     
     // Deduct coins & unlock
@@ -97,6 +94,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({ onBack, onStateChange }) =
   };
 
   const handleEquip = (item: ShopItem) => {
+    hapticSelection();
     const newState = equipShopItem(
       item.type,
       item.id
@@ -114,6 +112,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({ onBack, onStateChange }) =
   };
 
   const playerInitials = (localStorage.getItem('tickPlayerName') || 'Player')[0].toUpperCase();
+  const equippedAvatarPic = localStorage.getItem('selected_avatar_pic');
 
   const renderShopItem = (item: ShopItem) => {
     // Check unlocked state dynamically
@@ -127,7 +126,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({ onBack, onStateChange }) =
     const isEquipped = 
       item.type === 'cardBack' ? state.selectedCardBack === item.id :
       item.type === 'avatar' ? state.selectedAvatar === item.id :
-      item.type === 'avatarPic' ? localStorage.getItem('selected_avatar_pic') === item.id :
+      item.type === 'avatarPic' ? equippedAvatarPic === item.id :
       item.type === 'tableFelt' ? (state.selectedTableFelt || 'emerald_green') === item.id : false;
 
     const canAfford = state.coins >= item.price;

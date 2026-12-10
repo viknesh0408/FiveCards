@@ -32,6 +32,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   const [queueSize, setQueueSize] = useState(0);
   const [countdown, setCountdown] = useState(15);
   const [dots, setDots] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const stompRef = useRef<Client | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -51,14 +52,6 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
     };
   }, [view]);
 
-  // ── Cleanup on unmount ──────────────────────────────────────────────────
-  useEffect(() => {
-    return () => {
-      cleanupSearch(false);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
   const cleanupSearch = useCallback((dequeue = true) => {
     if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null; }
     if (countdownRef.current) { clearInterval(countdownRef.current); countdownRef.current = null; }
@@ -70,9 +63,17 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
     }
   }, [apiBase, playerId]);
 
+  // ── Cleanup on unmount ──────────────────────────────────────────────────
+  useEffect(() => {
+    return () => {
+      cleanupSearch(false);
+    };
+  }, [cleanupSearch]);
+
   // ── Start searching ─────────────────────────────────────────────────────
   const startSearch = useCallback(async () => {
     if (!playerName.trim()) return;
+    setErrorMsg(null);
     matchFoundRef.current = false;
     setCountdown(15);
     setQueueSize(1);
@@ -108,6 +109,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
       });
       if (!res.ok) {
         console.error('[MATCHMAKING] Failed to join queue');
+        setErrorMsg('Unable to join matchmaking queue. Please try again.');
         cleanupSearch(false);
         setView('menu');
         return;
@@ -116,6 +118,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
       setQueueSize(data.queueSize ?? 1);
     } catch (e) {
       console.error('[MATCHMAKING] Join queue error:', e);
+      setErrorMsg('Connection error. Check your internet and try again.');
       cleanupSearch(false);
       setView('menu');
       return;
@@ -136,7 +139,7 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
             setQueueSize(data.queueSize ?? 0);
           }
         }
-      } catch (_) {}
+      } catch { /* ignore polling error */ }
     }, 2000);
 
     // 4. Countdown timer (visual only — server controls actual timing)
@@ -283,6 +286,12 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
           <span className="mm-mp-badge mm-badge-purple">CODE</span>
         </button>
       </div>
+
+      {errorMsg && (
+        <p style={{ textAlign: 'center', color: '#f87171', fontSize: '0.82rem', marginTop: '14px', fontWeight: 'bold' }}>
+          ⚠️ {errorMsg}
+        </p>
+      )}
 
       {!playerName.trim() && (
         <p style={{ textAlign: 'center', color: '#f87171', fontSize: '0.82rem', marginTop: '16px', fontWeight: 'bold' }}>

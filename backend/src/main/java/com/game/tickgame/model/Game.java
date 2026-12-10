@@ -6,6 +6,8 @@ import lombok.NoArgsConstructor;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Data
 @NoArgsConstructor
@@ -26,6 +28,8 @@ public class Game {
     private List<Spectator> spectators = new ArrayList<>();
     /** Tracks which player index starts the next round (advances +1 clockwise each round). */
     private int nextRoundStartIndex = 0;
+    /** Tracks temporarily disconnected player IDs during the reconnect grace period. */
+    private Set<String> disconnectedPlayerIds = ConcurrentHashMap.newKeySet();
 
     public Player getPlayerById(String id) {
         if (players == null) return null;

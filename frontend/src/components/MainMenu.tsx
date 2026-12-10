@@ -1,14 +1,16 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo, lazy, Suspense } from 'react';
 import type { AiLevel } from '../utils/gameHelpers';
 import { savePersistentItem } from '../utils/persistentStorage';
 import { getLocalStats, resetLocalStats, saveLocalStats, getMatchHistory } from '../utils/statsSystem';
 import type { PlayerStats } from '../utils/statsSystem';
-import { DailyPanel } from './DailyPanel';
-import { ShopPanel } from './ShopPanel';
 import { hasUnclaimedDaily, getDailyState, equipShopItem } from '../utils/dailySystem';
 import { soundEffects } from '../utils/soundEffects';
+import { hapticTap, hapticSelection } from '../utils/haptics';
 import { AvatarImage } from './AvatarImage';
-import { MultiplayerModal } from './MultiplayerModal';
+
+const DailyPanel = lazy(() => import('./DailyPanel').then(m => ({ default: m.DailyPanel })));
+const ShopPanel = lazy(() => import('./ShopPanel').then(m => ({ default: m.ShopPanel })));
+const MultiplayerModal = lazy(() => import('./MultiplayerModal').then(m => ({ default: m.MultiplayerModal })));
 
 interface MainMenuProps {
   onStartOffline: (settings: OfflineSettings) => void;
@@ -32,7 +34,7 @@ export interface OfflineSettings {
   maxRounds: number;
 }
 
-type View = 'main' | 'offline' | 'online-choice' | 'online-join' | 'online-create' | 'settings' | 'stats' | 'daily' | 'shop' | 'rules' | 'edit-profile' | 'history' | 'multiplayer';
+type View = 'main' | 'offline' | 'online-join' | 'online-create' | 'settings' | 'stats' | 'daily' | 'shop' | 'rules' | 'privacy' | 'edit-profile' | 'history' | 'multiplayer';
 
 interface ShopItem {
   id: string;
@@ -106,7 +108,7 @@ const PickerRow: React.FC<{ label: string; children: React.ReactNode }> = ({ lab
 
 // SVG Win Rate Sparkline Chart Component (No libraries needed)
 const WinRateSparkline: React.FC = () => {
-  const historyList = [...getMatchHistory()].reverse(); // Chronological order (oldest first)
+  const historyList = useMemo(() => [...getMatchHistory()].reverse(), []); // Chronological order (oldest first)
   if (historyList.length < 2) {
     return (
       <div className="glass-panel" style={{
@@ -202,6 +204,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
   const [tempCardBack, setTempCardBack] = useState<string>('classic');
   const [aiCount, setAiCount] = useState<number>(3);
+  const [aiLevel, setAiLevel] = useState<AiLevel>('MEDIUM');
   const [maxRounds, setMaxRounds] = useState<number>(10);
   const [roomId, setRoomId] = useState<string>('');
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => localStorage.getItem('soundEnabled') !== 'false');
@@ -211,7 +214,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
     if (saved !== null) {
       return saved === 'true';
     }
-    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || !!(window as any).Capacitor;
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || !!(window as unknown as { Capacitor?: unknown }).Capacitor;
     return isMobile;
   });
   const [cardGlowEnabled, setCardGlowEnabled] = useState<boolean>(() => localStorage.getItem('cardGlowEnabled') !== 'false');
@@ -225,6 +228,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
   const [stats, setStats] = useState<PlayerStats>(() => getLocalStats());
   const [activeTab, setActiveTab] = useState<'main' | 'me'>('main');
+  const [showResetConfirm, setShowResetConfirm] = useState<boolean>(false);
 
   const getPlayerTier = (wins: number) => {
     if (wins >= 100) {
@@ -245,6 +249,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   const tier = getPlayerTier(stats.winsTotal);
 
   const navigate = React.useCallback((v: View) => {
+    hapticTap();
     setAnimIn(false);
     setTimeout(() => {
       setView(v);
@@ -293,7 +298,6 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           return false;
         } else if (
           view === 'offline' ||
-          view === 'online-choice' ||
           view === 'multiplayer' ||
           view === 'settings' ||
           view === 'stats' ||
@@ -307,6 +311,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           return true;
         } else if (view === 'online-create' || view === 'online-join') {
           navigate('multiplayer');
+          return true;
+        } else if (view === 'privacy') {
+          navigate('settings');
           return true;
         }
         return false;
@@ -344,7 +351,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
   const handleStartOffline = () => {
     savePersistentItem('tickPlayerName', playerName);
-    onStartOffline({ playerName: playerName || 'Player', aiCount, aiLevel: 'MEDIUM', maxRounds });
+    onStartOffline({ playerName: playerName || 'Player', aiCount, aiLevel, maxRounds });
   };
 
   const handleJoinOnline = () => {
@@ -379,14 +386,14 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   };
 
   return (
-    <div className={`mm-root mm-view-${view} ${view !== 'rules' ? 'mm-no-scroll' : ''}`}>
+    <div className={`mm-root mm-view-${view} ${view !== 'rules' && view !== 'privacy' ? 'mm-no-scroll' : ''}`}>
       {/* Animated background orbs */}
       <div className="mm-orb mm-orb-1" />
       <div className="mm-orb mm-orb-2" />
       <div className="mm-orb mm-orb-3" />
 
       {/* Global Top-Right Coins Display */}
-      {view !== 'daily' && view !== 'shop' && view !== 'settings' && view !== 'stats' && view !== 'history' && view !== 'rules' && view !== 'edit-profile' && !(view === 'main' && activeTab === 'me') && (
+      {view !== 'daily' && view !== 'shop' && view !== 'settings' && view !== 'stats' && view !== 'history' && view !== 'rules' && view !== 'privacy' && view !== 'edit-profile' && !(view === 'main' && activeTab === 'me') && (
         <div className="mm-global-coins">
           <div className="daily-coins-pill" style={{ background: 'rgba(251,191,36,0.08)' }}>
             <span>🪙</span>
@@ -594,6 +601,21 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 ))}
               </PickerRow>
 
+              <PickerRow label="AI Difficulty">
+                {(['EASY', 'MEDIUM', 'HARD'] as const).map(lvl => (
+                  <button
+                    key={lvl}
+                    className={`mm-chip ${aiLevel === lvl ? 'active' : ''}`}
+                    onClick={() => {
+                      hapticSelection();
+                      setAiLevel(lvl);
+                    }}
+                  >
+                    {lvl === 'EASY' ? 'Easy' : lvl === 'MEDIUM' ? 'Medium' : 'Hard'}
+                  </button>
+                ))}
+              </PickerRow>
+
               <PickerRow label="Rounds">
                 {([3, 5, 10, 20] as const).map(r => (
                   <button
@@ -615,70 +637,20 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
         {/* ── MULTIPLAYER HUB ───────────────────────────────── */}
         {view === 'multiplayer' && (
-          <MultiplayerModal
-            playerName={playerName}
-            playerId={playerId}
-            apiBase={apiBase}
-            wsUrl={wsUrl}
-            onFindMatchSuccess={(gameId) => {
-              if (onFindMatchSuccess) onFindMatchSuccess(gameId, playerName);
-            }}
-            onCreateRoom={() => navigate('online-create')}
-            onJoinRoom={() => navigate('online-join')}
-            onBack={() => navigate('main')}
-          />
-        )}
-
-        {/* ── ONLINE CHOICE ─────────────────────────────────── */}
-        {view === 'online-choice' && (
-          <div className="mm-form-panel glass-panel">
-            <button className="mm-back-btn" onClick={() => navigate('main')}>← Back</button>
-            <div className="mm-form-header">
-              <span className="mm-form-icon">🌐</span>
-              <h2 className="mm-form-title">Multiplayer</h2>
-              <p className="mm-form-desc">Play with friends online</p>
-            </div>
-
-            <div className="mm-form-body">
-              <div className="mm-field">
-                <label className="mm-field-label">Your Name</label>
-                <input
-                  className="mm-input"
-                  type="text"
-                  value={playerName}
-                  onChange={e => {
-                    const newName = e.target.value;
-                    setPlayerName(newName);
-                    localStorage.setItem('tickPlayerName', newName);
-                    setStats(prev => ({ ...prev, name: newName }));
-                  }}
-                  placeholder="Enter your name"
-                  maxLength={20}
-                />
-              </div>
-            </div>
-
-            <div className="mm-online-cards">
-              <button
-                className="mm-online-card"
-                onClick={() => navigate('online-create')}
-                disabled={!playerName.trim()}
-              >
-                <span className="mm-oc-icon">🏠</span>
-                <span className="mm-oc-title">Create Room</span>
-                <span className="mm-oc-desc">Host a private game</span>
-              </button>
-              <button
-                className="mm-online-card"
-                onClick={() => navigate('online-join')}
-                disabled={!playerName.trim()}
-              >
-                <span className="mm-oc-icon">🔑</span>
-                <span className="mm-oc-title">Join Room</span>
-                <span className="mm-oc-desc">Enter a room code</span>
-              </button>
-            </div>
-          </div>
+          <Suspense fallback={null}>
+            <MultiplayerModal
+              playerName={playerName}
+              playerId={playerId}
+              apiBase={apiBase}
+              wsUrl={wsUrl}
+              onFindMatchSuccess={(gameId) => {
+                if (onFindMatchSuccess) onFindMatchSuccess(gameId, playerName);
+              }}
+              onCreateRoom={() => navigate('online-create')}
+              onJoinRoom={() => navigate('online-join')}
+              onBack={() => navigate('main')}
+            />
+          </Suspense>
         )}
 
         {/* ── CREATE ROOM ───────────────────────────────────── */}
@@ -692,6 +664,21 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             </div>
 
             <div className="mm-form-body">
+              <PickerRow label="AI Difficulty">
+                {(['EASY', 'MEDIUM', 'HARD'] as const).map(lvl => (
+                  <button
+                    key={lvl}
+                    className={`mm-chip ${aiLevel === lvl ? 'active' : ''}`}
+                    onClick={() => {
+                      hapticSelection();
+                      setAiLevel(lvl);
+                    }}
+                  >
+                    {lvl === 'EASY' ? 'Easy' : lvl === 'MEDIUM' ? 'Medium' : 'Hard'}
+                  </button>
+                ))}
+              </PickerRow>
+
               <PickerRow label="Rounds">
                 {([3, 10, 20, 30] as const).map(r => (
                   <button
@@ -748,7 +735,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         )}
 
         {view === 'settings' && (
-          <div className="mm-form-panel glass-panel" style={{ overflow: 'hidden' }}>
+          <div className="mm-form-panel glass-panel">
             <button className="mm-back-btn" onClick={() => navigate('main')}>← Back</button>
             <div className="mm-form-header" style={{ marginBottom: '20px' }}>
               <span className="mm-form-icon">⚙️</span>
@@ -788,11 +775,52 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 </div>
                 <button className="mm-mini-btn" onClick={onShowTutorial}>Show Guide</button>
               </div>
+              <div className="mm-setting-row">
+                <div className="mm-setting-info">
+                  <span className="mm-setting-name">🔒 Privacy Policy</span>
+                  <span className="mm-setting-hint">Data, permissions &amp; security</span>
+                </div>
+                <button className="mm-mini-btn" onClick={() => navigate('privacy')}>View</button>
+              </div>
             </div>
 
             <button className="mm-cta-btn" style={{ marginTop: '24px' }} onClick={handleSaveSettings}>
               Save Settings ✓
             </button>
+          </div>
+        )}
+
+        {/* ── PRIVACY POLICY ──────────────────────────── */}
+        {view === 'privacy' && (
+          <div className="mm-rules-panel glass-panel" style={{ width: 'min(600px, 96vw)', maxHeight: 'calc(100dvh - 40px)', flex: 'none', margin: 'auto' }}>
+            <button className="mm-back-btn" onClick={() => navigate('settings')} style={{ marginBottom: '16px' }}>← Back</button>
+            <h3 className="mm-rules-title">🔒 Privacy Policy</h3>
+            <div className="mm-rules-scroll">
+              <div className="mm-rule-block">
+                <div className="mm-rule-heading">📱 Overview</div>
+                <p>Five Cards (<code>com.yuvina.app</code>) respects your privacy. This policy explains what gameplay data and device permissions the app uses.</p>
+              </div>
+              <div className="mm-rule-block">
+                <div className="mm-rule-heading">👤 Profile &amp; Game Statistics</div>
+                <p>Your chosen display name, generated player ID, match history, win streaks, daily progress, and cosmetic unlocks are stored locally on your device and synced over HTTPS to preserve your statistics.</p>
+              </div>
+              <div className="mm-rule-block">
+                <div className="mm-rule-heading">🌐 Multiplayer &amp; Chat</div>
+                <p>When playing online, room codes, card actions, emoji reactions, and in-game chat messages are transmitted over encrypted WebSocket/HTTPS connections only to coordinate active matches.</p>
+              </div>
+              <div className="mm-rule-block">
+                <div className="mm-rule-heading">🎙️ Voice Chat (Microphone)</div>
+                <p>Microphone access is strictly optional and used only for peer-to-peer WebRTC voice chat when you enable or unmute voice inside a multiplayer match. Audio is never recorded or stored on our servers.</p>
+              </div>
+              <div className="mm-rule-block">
+                <div className="mm-rule-heading">🔔 Notifications &amp; No Ads</div>
+                <p>Optional daily play reminders are scheduled locally on your device. Five Cards contains no third-party ad networks and never sells your data.</p>
+              </div>
+              <div className="mm-rule-block">
+                <div className="mm-rule-heading">🗑️ Your Control</div>
+                <p>You can clear local statistics and match history anytime in <strong>Me → Statistics → Reset Statistics</strong>, or uninstall the app to remove all local data.</p>
+              </div>
+            </div>
           </div>
         )}
 
@@ -968,10 +996,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 <button
                   className="mm-reset-btn"
                   onClick={() => {
-                    if (confirm("Are you sure you want to reset all your statistics? This cannot be undone.")) {
-                      resetLocalStats();
-                      setStats(getLocalStats());
-                    }
+                    hapticTap();
+                    setShowResetConfirm(true);
                   }}
                 >
                   🗑️ Reset Statistics
@@ -1163,22 +1189,31 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
         {/* ── DAILY VIEW ─────────────────────────────────────── */}
         {view === 'daily' && (
-          <DailyPanel
-            onBack={() => navigate('main')}
-            onStateChange={refreshMainMenuState}
-          />
+          <Suspense fallback={null}>
+            <DailyPanel
+              onBack={() => navigate('main')}
+              onStateChange={refreshMainMenuState}
+            />
+          </Suspense>
         )}
 
         {/* ── SHOP VIEW ───────────────────────────────────────── */}
         {view === 'shop' && (
-          <ShopPanel
-            onBack={() => navigate('main')}
-            onStateChange={refreshMainMenuState}
-          />
+          <Suspense fallback={null}>
+            <ShopPanel
+              onBack={() => navigate('main')}
+              onStateChange={refreshMainMenuState}
+            />
+          </Suspense>
         )}
 
         {/* ── EDIT PROFILE VIEW ──────────────────────────────── */}
-        {view === 'edit-profile' && (
+        {view === 'edit-profile' && (() => {
+          const dailySnapshot = getDailyState();
+          const unlockedPics = dailySnapshot.unlockedAvatarPics || ['none', 'cat'];
+          const unlockedCardBacks = dailySnapshot.unlockedCardBacks || ['classic'];
+          const unlockedFelts = dailySnapshot.unlockedTableFelts || ['emerald_green'];
+          return (
           <div className="mm-form-panel glass-panel" style={{ width: 'min(500px, 96vw)', maxHeight: 'calc(100vh - 70px)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             <button className="mm-back-btn" onClick={() => navigate('main')}>← Back</button>
             <div className="mm-form-header" style={{ marginBottom: '16px' }}>
@@ -1216,7 +1251,6 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 <label className="mm-field-label">Profile Picture</label>
                 <div className="profile-edit-grid">
                   {CARTOON_AVATARS.map((item) => {
-                    const unlockedPics = getDailyState().unlockedAvatarPics || ['none', 'cat'];
                     const isUnlocked = unlockedPics.includes(item.id);
                     const isSelected = tempAvatarPic === item.id;
                     return (
@@ -1247,7 +1281,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 <label className="mm-field-label">Card Backs</label>
                 <div className="profile-edit-grid">
                   {CARD_BACKS.map((item) => {
-                    const isUnlocked = getDailyState().unlockedCardBacks.includes(item.id);
+                    const isUnlocked = unlockedCardBacks.includes(item.id);
                     const isSelected = tempCardBack === item.id;
                     return (
                       <div
@@ -1278,7 +1312,6 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 <label className="mm-field-label">Table Felts</label>
                 <div className="profile-edit-grid">
                   {TABLE_FELTS.map((item) => {
-                    const unlockedFelts = getDailyState().unlockedTableFelts || ['emerald_green'];
                     const isUnlocked = unlockedFelts.includes(item.id);
                     const isSelected = tempTableFelt === item.id;
                     return (
@@ -1335,15 +1368,50 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               </button>
             </div>
           </div>
-        )}
+          );
+        })()}
 
       </div>
+
+      {/* In-app Reset Statistics Confirmation Sheet */}
+      {showResetConfirm && (
+        <div className="modal-overlay" onClick={() => setShowResetConfirm(false)}>
+          <div className="modal-content glass-panel app-sheet-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: '340px', textAlign: 'center', padding: '24px' }}>
+            <h2 style={{ marginBottom: '12px', fontSize: '1.3rem' }}>Reset Statistics?</h2>
+            <p style={{ marginBottom: '22px', color: 'var(--color-text-muted)', fontSize: '0.95rem', lineHeight: 1.5 }}>
+              Are you sure you want to reset all your statistics and match history? This cannot be undone.
+            </p>
+            <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
+              <button
+                className="btn-secondary"
+                onClick={() => setShowResetConfirm(false)}
+                style={{ flex: 1, padding: '14px 20px', fontSize: '1rem' }}
+              >
+                Cancel
+              </button>
+              <button
+                className="btn-danger"
+                onClick={() => {
+                  hapticTap();
+                  resetLocalStats();
+                  setStats(getLocalStats());
+                  setShowResetConfirm(false);
+                }}
+                style={{ flex: 1, padding: '14px 20px', fontSize: '1rem' }}
+              >
+                Reset
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {(view === 'main' || view === 'daily' || view === 'shop') && (
         <div className="mm-footer-tabs">
           <button 
             className={`mm-tab-btn ${activeTab === 'main' && view === 'main' ? 'active' : ''}`}
             onClick={() => {
+              hapticSelection();
               setActiveTab('main');
               navigate('main');
             }}
@@ -1359,7 +1427,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
           <button 
             className={`mm-tab-btn ${view === 'daily' ? 'active' : ''}`}
-            onClick={() => navigate('daily')}
+            onClick={() => {
+              hapticSelection();
+              navigate('daily');
+            }}
             style={{ position: 'relative' }}
           >
             <span className="mm-tab-icon" style={{ position: 'relative', display: 'inline-flex' }}>
@@ -1379,7 +1450,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
           <button 
             className={`mm-tab-btn ${view === 'shop' ? 'active' : ''}`}
-            onClick={() => navigate('shop')}
+            onClick={() => {
+              hapticSelection();
+              navigate('shop');
+            }}
           >
             <span className="mm-tab-icon">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" style={{ display: 'block' }}>
@@ -1394,6 +1468,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           <button 
             className={`mm-tab-btn ${activeTab === 'me' && view === 'main' ? 'active' : ''}`}
             onClick={() => {
+              hapticSelection();
               setActiveTab('me');
               navigate('main');
             }}

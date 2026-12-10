@@ -37,6 +37,8 @@ export const AvatarImage = React.memo<AvatarImageProps>(({ picId, name, classNam
     <img
       src={`/avatars/${picId}.png`}
       alt={name}
+      loading="lazy"
+      decoding="async"
       className={className}
       style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: '50%', display: 'block', ...style }}
     />

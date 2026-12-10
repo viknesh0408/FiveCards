@@ -10,7 +10,8 @@ export interface Card {
 /** Shape returned by the update-checker service. */
 export interface UpdateInfo {
   version: string;
-  apkUrl: string;
+  storeUrl?: string;
+  apkUrl?: string;
 }
 
 /**
@@ -72,4 +73,29 @@ export const getRankDisplay = (rank?: string | null): string => {
     case 'KING': return 'K';
     default: return '';
   }
+};
+
+export const calculateHandValue = (hand?: Card[] | null, jokerRank?: string | null): number => {
+  if (!hand) return 0;
+  const normJoker = jokerRank ? jokerRank.toString().toUpperCase() : null;
+  return hand.reduce((sum, c) => {
+    const isJoker = c.joker || !!(c.rank && normJoker && c.rank.toString().toUpperCase() === normJoker);
+    if (isJoker || !c.rank) return sum;
+    switch (c.rank.toString().toUpperCase()) {
+      case 'ACE': return sum + 1;
+      case 'TWO': return sum + 2;
+      case 'THREE': return sum + 3;
+      case 'FOUR': return sum + 4;
+      case 'FIVE': return sum + 5;
+      case 'SIX': return sum + 6;
+      case 'SEVEN': return sum + 7;
+      case 'EIGHT': return sum + 8;
+      case 'NINE': return sum + 9;
+      case 'TEN': return sum + 10;
+      case 'JACK': return sum + 11;
+      case 'QUEEN': return sum + 12;
+      case 'KING': return sum + 13;
+      default: return sum;
+    }
+  }, 0);
 };

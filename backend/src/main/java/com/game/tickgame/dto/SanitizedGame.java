@@ -41,6 +41,7 @@ public class SanitizedGame {
         private int totalScore;
         private boolean isReady;
         private boolean declaredTick;
+        private boolean disconnected;
         private String avatar;
         private String avatarPic;
 
@@ -65,6 +66,7 @@ public class SanitizedGame {
         private boolean hasDiscardedThisTurn;
         private int cardsDiscardedThisTurn;
         private Long turnStartedAt;
+        private Long serverTime;
         private boolean firstTurnCompleted;
         private Map<String, Integer> playerScores;
     }
@@ -104,6 +106,7 @@ public class SanitizedGame {
             sp.setTotalScore(p.getTotalScore());
             sp.setReady(p.isReady());
             sp.setDeclaredTick(p.isDeclaredTick());
+            sp.setDisconnected(game.getDisconnectedPlayerIds() != null && game.getDisconnectedPlayerIds().contains(p.getId()));
             sp.setCardCount(p.getHand() != null ? p.getHand().size() : 0);
             sp.setAvatar(p.getAvatar());
             sp.setAvatarPic(p.getAvatarPic());
@@ -135,6 +138,7 @@ public class SanitizedGame {
             sr.setHasDiscardedThisTurn(r.isHasDiscardedThisTurn());
             sr.setCardsDiscardedThisTurn(r.getCardsDiscardedThisTurn());
             sr.setTurnStartedAt(r.getTurnStartedAt());
+            sr.setServerTime(System.currentTimeMillis());
             sr.setFirstTurnCompleted(r.isFirstTurnCompleted());
             sr.setPlayerScores(r.getPlayerScores());
             sg.setCurrentRound(sr);

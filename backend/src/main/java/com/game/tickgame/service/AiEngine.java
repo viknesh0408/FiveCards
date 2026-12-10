@@ -36,22 +36,26 @@ public class AiEngine {
         }
 
         Card drawableCard = round.getDiscardPile().get(drawableIndex);
+        AiLevel level = aiPlayer.getAiLevel() != null ? aiPlayer.getAiLevel() : AiLevel.MEDIUM;
 
         // Always take a Joker
         if (drawableCard.isJoker()) return true;
+
+        if (level == AiLevel.EASY) {
+            return drawableCard.getValue() <= 4 && random.nextInt(10) < 6;
+        }
 
         // Take if it makes a matching pair with a card in hand (strategic pair-building)
         boolean makesPair = aiPlayer.getHand().stream()
                 .anyMatch(c -> c.getRank() == drawableCard.getRank());
         if (makesPair) {
-            // 90% chance to take (small randomness so it's not perfectly predictable)
-            return random.nextInt(10) < 9;
+            return level == AiLevel.HARD || random.nextInt(10) < 9;
         }
 
-        // Take if value is <= 7 (raised from <= 5)
-        if (drawableCard.getValue() <= 7) {
-            // 10% bluff — occasionally skip even a good card to keep opponent guessing
-            return random.nextInt(10) < 9;
+        // Take low-value cards
+        int valueLimit = (level == AiLevel.HARD) ? 6 : 7;
+        if (drawableCard.getValue() <= valueLimit) {
+            return level == AiLevel.HARD || random.nextInt(10) < 9;
         }
 
         return false;
@@ -71,16 +75,24 @@ public class AiEngine {
             return List.of();
         }
 
+        AiLevel level = aiPlayer.getAiLevel() != null ? aiPlayer.getAiLevel() : AiLevel.MEDIUM;
         Card topDiscard = (round != null) ? round.getTopDiscardCard() : null;
 
         // --- Priority 1: Match the top discard to avoid drawing ---
-        if (topDiscard != null) {
+        if (topDiscard != null && (level != AiLevel.EASY || random.nextInt(10) < 7)) {
             List<Card> matchingCards = hand.stream()
                     .filter(c -> c.getRank() == topDiscard.getRank())
                     .collect(Collectors.toList());
             if (!matchingCards.isEmpty()) {
                 // Dump ALL matching cards (multi-discard) to maximally reduce hand value
                 return matchingCards;
+            }
+        }
+
+        if (level == AiLevel.EASY && random.nextInt(10) < 3) {
+            List<Card> nonJokers = hand.stream().filter(c -> !c.isJoker()).collect(Collectors.toList());
+            if (!nonJokers.isEmpty()) {
+                return List.of(nonJokers.get(random.nextInt(nonJokers.size())));
             }
         }
 
@@ -133,26 +145,27 @@ public class AiEngine {
      */
     public boolean shouldDeclareTick(Player aiPlayer, Game game, Round round) {
         int myHandValue = aiPlayer.getHandValue();
+        AiLevel level = aiPlayer.getAiLevel() != null ? aiPlayer.getAiLevel() : AiLevel.MEDIUM;
 
-        // Raised base threshold — AI ticks more aggressively than before
-        int maxHandValueToTick = 10;
+        int maxHandValueToTick = (level == AiLevel.HARD) ? 7 : (level == AiLevel.EASY ? 12 : 10);
 
         for (Player p : game.getPlayers()) {
             if (!p.getId().equals(aiPlayer.getId()) && p.getHand() != null) {
                 int opponentCardCount = p.getHand().size();
-                // Tighten threshold as opponents get close to winning
                 if (opponentCardCount == 1) {
-                    maxHandValueToTick = Math.min(maxHandValueToTick, 3);
+                    maxHandValueToTick = Math.min(maxHandValueToTick, level == AiLevel.HARD ? 2 : 3);
                 } else if (opponentCardCount == 2) {
-                    maxHandValueToTick = Math.min(maxHandValueToTick, 6);
+                    maxHandValueToTick = Math.min(maxHandValueToTick, level == AiLevel.HARD ? 4 : 6);
                 } else if (opponentCardCount == 3) {
-                    maxHandValueToTick = Math.min(maxHandValueToTick, 8);
+                    maxHandValueToTick = Math.min(maxHandValueToTick, level == AiLevel.HARD ? 6 : 8);
                 }
             }
         }
 
-        // Occasional confidence bluff: tick even slightly over threshold (within 2 points), 20% of the time
-        if (myHandValue <= maxHandValueToTick + 2 && random.nextInt(10) < 2) {
+        if (level == AiLevel.EASY && myHandValue <= maxHandValueToTick + 4 && random.nextInt(10) < 3) {
+            return true;
+        }
+        if (level == AiLevel.MEDIUM && myHandValue <= maxHandValueToTick + 2 && random.nextInt(10) < 2) {
             return true;
         }
 

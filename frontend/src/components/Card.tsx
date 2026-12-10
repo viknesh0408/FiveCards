@@ -2,10 +2,6 @@ import React from 'react';
 import type { Card as CardType } from '../utils/gameHelpers';
 import { getSuitSymbol, getRankDisplay, getSuitClass } from '../utils/gameHelpers';
 
-// Read once at module load; these settings do not change during a game session
-const _selectedBack = localStorage.getItem('selected_card_back') || 'classic';
-const _cardGlowEnabled = localStorage.getItem('cardGlowEnabled') !== 'false';
-
 interface CardProps {
   card?: CardType;
   isBack?: boolean;
@@ -21,6 +17,8 @@ interface CardProps {
   onTouchEnd?: (e: React.TouchEvent) => void;
   dataIndex?: number;
   jokerRank?: string | null;
+  cardBack?: string;
+  glowEnabled?: boolean;
 }
 
 export const Card = React.memo<CardProps>(({
@@ -38,11 +36,16 @@ export const Card = React.memo<CardProps>(({
   onTouchEnd,
   dataIndex,
   jokerRank,
+  cardBack,
+  glowEnabled,
 }) => {
+  const resolvedBack = cardBack ?? (localStorage.getItem('selected_card_back') || 'classic');
+  const resolvedGlow = glowEnabled ?? (localStorage.getItem('cardGlowEnabled') !== 'false');
+
   if (isBack) {
     return (
       <div 
-        className={`game-card card-back card-back-${_selectedBack} ${className}`} 
+        className={`game-card card-back card-back-${resolvedBack} ${className}`} 
         onClick={onClick}
         draggable={draggable}
         onDragStart={onDragStart}
@@ -71,7 +74,7 @@ export const Card = React.memo<CardProps>(({
 
   return (
     <div
-      className={`game-card ${suitClass} ${isJoker && _cardGlowEnabled ? 'joker joker-glow' : isJoker ? 'joker' : ''} ${selected ? 'selected' : ''} ${className}`}
+      className={`game-card ${suitClass} ${isJoker && resolvedGlow ? 'joker joker-glow' : isJoker ? 'joker' : ''} ${selected ? 'selected' : ''} ${className}`}
       onClick={onClick}
       draggable={draggable}
       onDragStart={onDragStart}
@@ -85,7 +88,8 @@ export const Card = React.memo<CardProps>(({
       {isPrintedJoker ? (
         <img 
           src="/joker.png" 
-          alt="Joker" 
+          alt="Joker"
+          decoding="async"
           style={{ 
             position: 'absolute',
             inset: 0,

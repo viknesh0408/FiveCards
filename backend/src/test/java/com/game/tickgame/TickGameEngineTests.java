@@ -561,4 +561,24 @@ public class TickGameEngineTests {
         // Bob has 25 pts -> should get 25 round score (NOT 0!)
         assertEquals(25, pB.getRoundScore());
     }
+
+    @Test
+    public void testDeckExhaustedOnDrawEndsRoundWithoutThrowing() {
+        Game game = gameEngine.createGame("DECK_EXHAUST_DRAW", 5);
+        Player p1 = gameEngine.addPlayer("DECK_EXHAUST_DRAW", "P1", "Alice", false, null, "none", "none");
+        gameEngine.addPlayer("DECK_EXHAUST_DRAW", "P2", "Bob", false, null, "none", "none");
+        gameEngine.startNewGame("DECK_EXHAUST_DRAW");
+
+        Round round = game.getCurrentRound();
+        round.setCurrentPlayerIndex(0);
+        round.setHasDiscardedThisTurn(true);
+        round.setNeedsToDraw(true);
+        round.getDrawPile().clear();
+
+        Card drawn = gameEngine.drawCard("DECK_EXHAUST_DRAW", p1.getId(), false);
+        assertNull(drawn);
+        assertTrue(round.isRoundEnded());
+        assertEquals("DECK_EXHAUSTED", round.getEndCondition());
+        assertEquals(GameStatus.ROUND_OVER, game.getStatus());
+    }
 }

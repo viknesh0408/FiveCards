@@ -27,9 +27,10 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   const isBatterySaver = useMemo(() => localStorage.getItem('batterySaverEnabled') === 'true', []);
 
   const { players, winnerId } = gameState;
-  const hasPlayerLeft = !!(gameState.isMultiplayer || (gameState as any).multiplayer) && players.length <= 1;
+  const isMultiplayerGame = !!(gameState.isMultiplayer || (gameState as typeof gameState & { multiplayer?: boolean }).multiplayer);
+  const hasPlayerLeft = isMultiplayerGame && players.length <= 1;
 
-  const sortedPlayers = [...players].sort((a, b) => a.totalScore - b.totalScore);
+  const sortedPlayers = useMemo(() => [...players].sort((a, b) => a.totalScore - b.totalScore), [players]);
   const isDraw = winnerId === 'DRAW';
   const winner = !isDraw ? (players.find(p => p.id === winnerId) || sortedPlayers[0]) : null;
 
@@ -54,7 +55,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
         const saved = localStorage.getItem('lastGameStats');
         if (saved) {
           gameStats = JSON.parse(saved);
-          setStatsResults(gameStats);
+          Promise.resolve().then(() => setStatsResults(gameStats));
           return;
         }
       } catch (e) {
@@ -74,7 +75,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
     // Analyze completed rounds to extract scores and declare counts for the player
     let declaresCorrect = 0;
     let declaresWrong = 0;
-    let roundScores: number[] = [];
+    const roundScores: number[] = [];
 
     if (gameState.rounds) {
       gameState.rounds.forEach(r => {
@@ -96,12 +97,12 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
     gameStats = processGameEndStats(
       myPlacement,
       totalPlayersCount,
-      gameState.isMultiplayer || (gameState as any).multiplayer,
+      isMultiplayerGame,
       roundScores,
       declaresCorrect,
       declaresWrong
     );
-    setStatsResults(gameStats);
+    Promise.resolve().then(() => setStatsResults(gameStats));
 
     const opponentsList = players
       .filter(p => p.id !== currentPlayerId)
@@ -118,7 +119,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
       placement: myPlacement,
       playerScore: myPlayer.totalScore,
       totalPlayers: totalPlayersCount,
-      isMultiplayer: !!(gameState.isMultiplayer || (gameState as any).multiplayer),
+      isMultiplayer: isMultiplayerGame,
       winnerName: finalWinner ? finalWinner.name || 'Bot' : 'Unknown',
       winnerScore: finalWinner ? finalWinner.totalScore : 0,
       isWin: myPlacement === 1,
@@ -140,7 +141,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
 
     localStorage.setItem('processedGameId', gameState.gameId);
     localStorage.setItem('lastGameStats', JSON.stringify(gameStats));
-  }, [gameState?.gameId, gameState?.rounds, currentPlayerId, players]);
+  }, [gameState, currentPlayerId, players, sortedPlayers, winnerId, isMultiplayerGame]);
 
   const drawPlayersNames = drawPlayers.map(p => p.name).join(' & ');
   const winnerName = winner ? winner.name : '';
@@ -148,20 +149,19 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
   const podium2ndName = podium2nd ? podium2nd.name : '';
   const podium3rdName = podium3rd ? podium3rd.name : '';
 
-  // Pre-compute confetti positions once to avoid random() recalculating on every render
+  // Pre-compute deterministic confetti positions once per battery-saver mode
   const confettiItems = useMemo(() => {
     if (isBatterySaver) return [];
     const colors = ['#22d3ee', '#fbbf24', '#f87171', '#34d399', '#c084fc'];
     return Array.from({ length: 60 }).map((_, i) => ({
-      left: `${Math.random() * 100}%`,
-      animationDelay: `${Math.random() * 4}s`,
-      animationDuration: `${3 + Math.random() * 3}s`,
-      width: `${6 + Math.random() * 6}px`,
-      height: Math.random() > 0.5 ? '10px' : '18px',
+      left: `${(i * 43 + 11) % 100}%`,
+      animationDelay: `${((i * 29) % 40) / 10}s`,
+      animationDuration: `${3 + ((i * 17) % 30) / 10}s`,
+      width: `${6 + ((i * 13) % 6)}px`,
+      height: (i * 7) % 2 === 0 ? '10px' : '18px',
       background: colors[i % colors.length],
     }));
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isBatterySaver]); // deps: isBatterySaver only — positions are intentionally static
+  }, [isBatterySaver]);
 
   const renderConfetti = () => {
     if (isBatterySaver || confettiItems.length === 0) return null;
@@ -338,8 +338,19 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                     </td>
                       {gameState.rounds.map((r, i) => {
                         const score = r.playerScores ? r.playerScores[p.id] : undefined;
+                        const isPenalty = score !== undefined && score >= 80;
                         return (
-                          <td key={i} style={{ color: score === 0 ? 'var(--color-green)' : 'var(--color-text)' }}>
+                          <td 
+                            key={i} 
+                            style={{ 
+                              color: isPenalty 
+                                ? 'var(--color-red)' 
+                                : score === 0 
+                                  ? 'var(--color-green)' 
+                                  : 'var(--color-text)',
+                              fontWeight: isPenalty ? 800 : 500
+                            }}
+                          >
                             {score !== undefined ? score : '-'}
                           </td>
                         );

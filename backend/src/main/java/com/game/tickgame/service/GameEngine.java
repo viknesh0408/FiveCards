@@ -2,11 +2,13 @@ package com.game.tickgame.service;
 
 import com.game.tickgame.model.*;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -19,8 +21,12 @@ public class GameEngine {
     @Autowired
     private ScoreEngine scoreEngine;
 
-    // In-memory store of active game sessions
+    // In-memory store of active game sessions and their last access timestamps
     private final ConcurrentHashMap<String, Game> activeGames = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> gameLastActivity = new ConcurrentHashMap<>();
+
+    private static final long FINISHED_GAME_TTL_MS = 15 * 60 * 1000L; // 15 min
+    private static final long STALE_GAME_TTL_MS = 2 * 60 * 60 * 1000L; // 2 hours
 
     public Game createGame(String gameId, int maxRounds) {
         if (gameId == null || gameId.trim().isEmpty()) {
@@ -31,15 +37,40 @@ public class GameEngine {
         game.setMaxRounds(maxRounds > 0 ? maxRounds : 20);
         game.setStatus(GameStatus.WAITING_FOR_PLAYERS);
         activeGames.put(gameId, game);
+        gameLastActivity.put(gameId, System.currentTimeMillis());
         return game;
     }
 
     public Game getGame(String gameId) {
-        return activeGames.get(gameId);
+        Game game = activeGames.get(gameId);
+        if (game != null) {
+            gameLastActivity.put(gameId, System.currentTimeMillis());
+        }
+        return game;
     }
 
     public void removeGame(String gameId) {
         activeGames.remove(gameId);
+        gameLastActivity.remove(gameId);
+    }
+
+    /**
+     * Periodically evicts finished or abandoned games from in-memory cache (DB keeps persisted history).
+     */
+    @Scheduled(fixedRate = 300_000)
+    public void evictStaleGames() {
+        long now = System.currentTimeMillis();
+        for (Map.Entry<String, Game> entry : activeGames.entrySet()) {
+            String id = entry.getKey();
+            Game game = entry.getValue();
+            long lastSeen = gameLastActivity.getOrDefault(id, now);
+            long age = now - lastSeen;
+            boolean isFinished = game.getStatus() == GameStatus.GAME_OVER;
+            if ((isFinished && age > FINISHED_GAME_TTL_MS) || age > STALE_GAME_TTL_MS) {
+                activeGames.remove(id);
+                gameLastActivity.remove(id);
+            }
+        }
     }
 
     public Player addPlayer(String gameId, String playerId, String name, boolean isAi, AiLevel aiLevel, String avatar, String avatarPic) {
@@ -251,7 +282,7 @@ public class GameEngine {
             if (round.getDrawPile().isEmpty()) {
                 round.setEndCondition("DECK_EXHAUSTED");
                 endRound(game, round);
-                throw new IllegalStateException("Draw pile is empty. Round ended.");
+                return null;
             }
             drawnCard = round.getDrawPile().remove(0);
         }
@@ -486,13 +517,10 @@ public class GameEngine {
         scoreEngine.calculateRoundScores(game, round);
         game.getRounds().add(round);
 
-        // Check if we reached the max rounds limit
         if (game.getCurrentRoundNumber() >= game.getMaxRounds()) {
             // For last round, still show ROUND_OVER first so players can see scores
-            System.out.println("[endRound] Last round reached! currentRound=" + game.getCurrentRoundNumber() + ", maxRounds=" + game.getMaxRounds() + " - Setting ROUND_OVER");
             game.setStatus(GameStatus.ROUND_OVER);
         } else {
-            System.out.println("[endRound] Setting ROUND_OVER for round " + game.getCurrentRoundNumber());
             game.setStatus(GameStatus.ROUND_OVER);
         }
     }

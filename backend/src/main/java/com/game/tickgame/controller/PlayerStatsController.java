@@ -23,9 +23,12 @@ public class PlayerStatsController {
 
     @GetMapping("/{playerId}")
     public ResponseEntity<?> getStats(@PathVariable String playerId) {
+        if (playerId == null || playerId.isBlank() || playerId.length() > 64) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Invalid playerId"));
+        }
         PlayerStatsDto stats = playerStatsService.getStats(playerId);
         if (stats == null) {
-            return ResponseEntity.status(404).body(Map.of("error", "No stats found for player: " + playerId));
+            return ResponseEntity.status(404).body(Map.of("error", "No stats found for player"));
         }
         return ResponseEntity.ok(stats);
     }
@@ -34,12 +37,15 @@ public class PlayerStatsController {
     public ResponseEntity<?> saveStats(
             @PathVariable String playerId,
             @RequestBody PlayerStatsDto dto) {
+        if (playerId == null || playerId.isBlank() || playerId.length() > 64) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Invalid playerId"));
+        }
         try {
             dto.setPlayerId(playerId); // ensure path variable takes precedence
             PlayerStatsDto merged = playerStatsService.saveStats(playerId, dto);
             return ResponseEntity.ok(merged);
         } catch (Exception e) {
-            return ResponseEntity.status(500).body(Map.of("error", "Failed to save stats: " + e.getMessage()));
+            return ResponseEntity.status(500).body(Map.of("error", "Failed to save stats"));
         }
     }
 }

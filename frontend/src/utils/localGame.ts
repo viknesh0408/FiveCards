@@ -46,7 +46,7 @@ export interface LocalGame {
   winnerId: string | null;
   isMultiplayer: boolean;
   hostId: string;
-  spectators: any[];
+  spectators: unknown[];
 }
 
 // Map ranks to their default points
@@ -79,7 +79,7 @@ const shuffle = <T>(array: T[]): T[] => {
 };
 
 export const createStandardDeck = (): Card[] => {
-  let deck: Card[] = [];
+  const deck: Card[] = [];
   
   // Standard 52 cards
   for (const suit of SUITS) {
@@ -115,7 +115,13 @@ export const createStandardDeck = (): Card[] => {
   return deck;
 };
 
-export const createLocalGame = (maxRounds: number, aiCount: number, playerName: string, playerId: string): LocalGame => {
+export const createLocalGame = (
+  maxRounds: number,
+  aiCount: number,
+  playerName: string,
+  playerId: string,
+  aiLevel: AiLevel = 'MEDIUM'
+): LocalGame => {
   const players: LocalPlayer[] = [];
 
   // Add Human Player
@@ -143,7 +149,7 @@ export const createLocalGame = (maxRounds: number, aiCount: number, playerName: 
       id: `BOT_${i + 1}_${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
       name: shuffledNames[i] || `Bot ${i + 1}`,
       isAi: true,
-      aiLevel: 'MEDIUM',
+      aiLevel,
       hand: [],
       roundScore: 0,
       totalScore: 0,
@@ -246,7 +252,7 @@ export const startNextRound = (game: LocalGame): void => {
   game.currentRound = round;
 };
 
-export const drawCard = (game: LocalGame, playerId: string, fromDiscard: boolean): Card => {
+export const drawCard = (game: LocalGame, playerId: string, fromDiscard: boolean): Card | null => {
   const round = game.currentRound;
   if (!round || round.roundEnded) {
     throw new Error('Round is not active');
@@ -280,7 +286,7 @@ export const drawCard = (game: LocalGame, playerId: string, fromDiscard: boolean
     if (round.drawPile.length === 0) {
       round.endCondition = 'DECK_EXHAUSTED';
       endRound(game, round);
-      throw new Error('Draw pile is empty. Round ended.');
+      return null;
     }
     drawnCard = round.drawPile.shift()!;
   }
@@ -462,12 +468,7 @@ const endRound = (game: LocalGame, round: LocalRound): void => {
   round.roundEnded = true;
   calculateRoundScores(game, round);
   game.rounds.push(round);
-
-  if (game.currentRoundNumber >= game.maxRounds) {
-    game.status = 'ROUND_OVER';
-  } else {
-    game.status = 'ROUND_OVER';
-  }
+  game.status = 'ROUND_OVER';
 };
 
 const getHandValue = (player: LocalPlayer): number => {
@@ -568,30 +569,44 @@ export const endGame = (game: LocalGame): void => {
 };
 
 
+export const resetLocalGame = (game: LocalGame): void => {
+  game.currentRoundNumber = 0;
+  game.winnerId = null;
+  game.rounds = [];
+  for (const p of game.players) {
+    p.totalScore = 0;
+    p.roundScore = 0;
+  }
+  startNextRound(game);
+};
+
 // ── Bot AI Strategies ────────────────────────────────────────────────────────
 
 export const botShouldDeclareTick = (aiPlayer: LocalPlayer, game: LocalGame): boolean => {
   const round = game.currentRound;
   if (!round) return false;
 
+  const level: AiLevel = aiPlayer.aiLevel || 'MEDIUM';
   const myHandValue = getHandValue(aiPlayer);
-  let maxHandValueToTick = 10;
+  let maxHandValueToTick = level === 'HARD' ? 7 : level === 'EASY' ? 12 : 10;
 
   for (const p of game.players) {
     if (p.id !== aiPlayer.id && p.hand) {
       const opponentCardCount = p.hand.length;
       if (opponentCardCount === 1) {
-        maxHandValueToTick = Math.min(maxHandValueToTick, 3);
+        maxHandValueToTick = Math.min(maxHandValueToTick, level === 'HARD' ? 2 : 3);
       } else if (opponentCardCount === 2) {
-        maxHandValueToTick = Math.min(maxHandValueToTick, 6);
+        maxHandValueToTick = Math.min(maxHandValueToTick, level === 'HARD' ? 4 : 6);
       } else if (opponentCardCount === 3) {
-        maxHandValueToTick = Math.min(maxHandValueToTick, 8);
+        maxHandValueToTick = Math.min(maxHandValueToTick, level === 'HARD' ? 6 : 8);
       }
     }
   }
 
-  // 20% bluff chance
-  if (myHandValue <= maxHandValueToTick + 2 && Math.random() < 0.2) {
+  if (level === 'EASY' && myHandValue <= maxHandValueToTick + 4 && Math.random() < 0.3) {
+    return true;
+  }
+  if (level === 'MEDIUM' && myHandValue <= maxHandValueToTick + 2 && Math.random() < 0.2) {
     return true;
   }
 
@@ -602,13 +617,22 @@ export const botChooseCardsToDiscard = (aiPlayer: LocalPlayer, round: LocalRound
   const hand = aiPlayer.hand;
   if (!hand || hand.length === 0) return [];
 
+  const level: AiLevel = aiPlayer.aiLevel || 'MEDIUM';
   const topDiscard = round.discardPile[round.discardPile.length - 1] || null;
 
   // 1. Match top discard to avoid drawing
-  if (topDiscard) {
+  if (topDiscard && (level !== 'EASY' || Math.random() < 0.7)) {
     const matching = hand.filter(c => c.rank === topDiscard.rank);
     if (matching.length > 0) {
       return matching; // Multi-discard all matching
+    }
+  }
+
+  // Easy bots occasionally pick a random non-joker instead of optimal dump
+  if (level === 'EASY' && Math.random() < 0.3) {
+    const nonJokersEasy = hand.filter(c => !c.joker);
+    if (nonJokersEasy.length > 0) {
+      return [nonJokersEasy[Math.floor(Math.random() * nonJokersEasy.length)]];
     }
   }
 
@@ -658,17 +682,23 @@ export const botShouldDrawFromDiscard = (aiPlayer: LocalPlayer, round: LocalRoun
     return false;
   }
 
+  const level: AiLevel = aiPlayer.aiLevel || 'MEDIUM';
   const drawableCard = round.discardPile[drawableIndex];
 
   if (drawableCard.joker) return true;
 
-  const makesPair = aiPlayer.hand.some(c => c.rank === drawableCard.rank);
-  if (makesPair) {
-    return Math.random() < 0.9;
+  if (level === 'EASY') {
+    return (drawableCard.value || 0) <= 4 && Math.random() < 0.6;
   }
 
-  if ((drawableCard.value || 0) <= 7) {
-    return Math.random() < 0.9;
+  const makesPair = aiPlayer.hand.some(c => c.rank === drawableCard.rank);
+  if (makesPair) {
+    return level === 'HARD' || Math.random() < 0.9;
+  }
+
+  const maxPickupVal = level === 'HARD' ? 6 : 7;
+  if ((drawableCard.value || 0) <= maxPickupVal) {
+    return level === 'HARD' || Math.random() < 0.9;
   }
 
   return false;

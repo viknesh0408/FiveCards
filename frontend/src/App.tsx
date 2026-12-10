@@ -1,24 +1,25 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, lazy, Suspense } from 'react';
 import { useWebSocket } from './hooks/useWebSocket';
+import type { SanitizedGame } from './hooks/useWebSocket';
 import { MainMenu } from './components/MainMenu';
 import type { OfflineSettings } from './components/MainMenu';
-import { GameTable } from './components/GameTable';
-import { RoundResultModal } from './components/RoundResultModal';
-import { GameOverModal } from './components/GameOverModal';
-import { InactivityKickModal } from './components/InactivityKickModal';
 import { soundEffects } from './utils/soundEffects';
 
 import { checkForUpdates } from "./services/updateChecker";
-import UpdateModal from "./components/UpdateModal";
-import { TutorialModal } from "./components/TutorialModal";
 import { initPersistentStorage, savePersistentItem } from "./utils/persistentStorage";
 import { setupLocalNotifications } from "./utils/localNotifications";
-import { getLocalStats, saveLocalStats } from './utils/statsSystem';
+import { getLocalStats, saveLocalStats, getMatchHistory } from './utils/statsSystem';
 import { pullAndMergeStats } from './services/statsSync';
-import { getMatchHistory } from './utils/statsSystem';
 import type { UpdateInfo } from './utils/gameHelpers';
 import { Haptics } from '@capacitor/haptics';
 import { App as CapacitorApp } from '@capacitor/app';
+
+const GameTable = lazy(() => import('./components/GameTable').then(m => ({ default: m.GameTable })));
+const RoundResultModal = lazy(() => import('./components/RoundResultModal').then(m => ({ default: m.RoundResultModal })));
+const GameOverModal = lazy(() => import('./components/GameOverModal').then(m => ({ default: m.GameOverModal })));
+const InactivityKickModal = lazy(() => import('./components/InactivityKickModal').then(m => ({ default: m.InactivityKickModal })));
+const UpdateModal = lazy(() => import('./components/UpdateModal'));
+const TutorialModal = lazy(() => import('./components/TutorialModal').then(m => ({ default: m.TutorialModal })));
 
 export const App: React.FC = () => {
   const [screen, setScreen] = useState<'menu' | 'table'>('menu');
@@ -30,6 +31,19 @@ export const App: React.FC = () => {
   const [showAppLeaveConfirm, setShowAppLeaveConfirm] = useState<boolean>(false);
   const [showExitConfirm, setShowExitConfirm] = useState<boolean>(false);
   const [pendingRoomCode, setPendingRoomCode] = useState<string | null>(null);
+  const [appToast, setAppToast] = useState<string | null>(null);
+  const appToastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const showAppToast = useCallback((message: string) => {
+    if (appToastTimeoutRef.current) {
+      clearTimeout(appToastTimeoutRef.current);
+    }
+    setAppToast(message);
+    appToastTimeoutRef.current = setTimeout(() => {
+      setAppToast(null);
+      appToastTimeoutRef.current = null;
+    }, 3200);
+  }, []);
   
   const menuBackButtonHandlerRef = useRef<(() => boolean) | null>(null);
   
@@ -62,13 +76,13 @@ export const App: React.FC = () => {
     isOffline,
   } = useWebSocket();
 
-  // Initialize Battery Saver class on launch and request motion permission on first interaction
+  // Initialize Battery Saver class on launch
   useEffect(() => {
     // Read once; fall back to detecting mobile if never set
     const saved = localStorage.getItem('batterySaverEnabled');
     const isBatterySaver = saved !== null
       ? saved === 'true'
-      : /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || !!(window as any).Capacitor;
+      : /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || !!(window as unknown as { Capacitor?: unknown }).Capacitor;
     if (saved === null) {
       localStorage.setItem('batterySaverEnabled', isBatterySaver ? 'true' : 'false');
     }
@@ -78,34 +92,11 @@ export const App: React.FC = () => {
     } else {
       document.body.classList.remove('battery-saver');
     }
-
-    const requestMotionPermission = () => {
-      const DeviceMotion = (window as any).DeviceMotionEvent;
-      if (DeviceMotion && typeof DeviceMotion.requestPermission === 'function') {
-        DeviceMotion.requestPermission()
-          .then((response: string) => {
-            console.log('Motion permission requested, result:', response);
-          })
-          .catch((err: any) => {
-            console.warn('Motion permission request failed:', err);
-          });
-      }
-      document.removeEventListener('click', requestMotionPermission);
-      document.removeEventListener('touchstart', requestMotionPermission);
-    };
-
-    document.addEventListener('click', requestMotionPermission);
-    document.addEventListener('touchstart', requestMotionPermission);
-
-    return () => {
-      document.removeEventListener('click', requestMotionPermission);
-      document.removeEventListener('touchstart', requestMotionPermission);
-    };
   }, []);
 
   // Hardware/navigation back button handling for native mobile devices
   useEffect(() => {
-    if (!(window as any).Capacitor) return;
+    if (!(window as unknown as { Capacitor?: unknown }).Capacitor) return;
 
     const listenerPromise = CapacitorApp.addListener('backButton', () => {
       if (showAppLeaveConfirm) {
@@ -130,10 +121,9 @@ export const App: React.FC = () => {
     return () => {
       listenerPromise.then(handle => handle.remove());
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [screen, showAppLeaveConfirm, showExitConfirm, showTutorial, isKicked]);
 
-  const prevGameRef = useRef<any>(null);
+  const prevGameRef = useRef<SanitizedGame | null>(null);
 
   // Sound effects listener based on Game State transitions
   useEffect(() => {
@@ -212,8 +202,8 @@ export const App: React.FC = () => {
         return;
       }
       
-      const prevTotalCards = prev.players.reduce((sum: number, p: any) => sum + p.cardCount, 0);
-      const currTotalCards = gameState.players.reduce((sum: number, p: any) => sum + p.cardCount, 0);
+      const prevTotalCards = prev.players.reduce((sum: number, p) => sum + p.cardCount, 0);
+      const currTotalCards = gameState.players.reduce((sum: number, p) => sum + p.cardCount, 0);
       if (currTotalCards > prevTotalCards) {
         soundEffects.playDraw();
         return;
@@ -222,12 +212,13 @@ export const App: React.FC = () => {
   }, [gameState, playerId]);
 
   // Micro-vibrate when it becomes the player's turn (runs on mobile WebView)
-  useEffect(() => {
-    const activePlayerId = gameState?.currentRound && gameState.players && !gameState.currentRound.roundEnded
-      ? gameState.players[gameState.currentRound.currentPlayerIndex]?.id
-      : null;
+  const gameStatus = gameState?.status;
+  const activeTurnPlayerId = gameState?.currentRound && gameState.players && !gameState.currentRound.roundEnded
+    ? gameState.players[gameState.currentRound.currentPlayerIndex]?.id
+    : null;
 
-    if (gameState && gameState.status === 'IN_PROGRESS' && activePlayerId === playerId) {
+  useEffect(() => {
+    if (gameStatus === 'IN_PROGRESS' && activeTurnPlayerId === playerId) {
       const vibrationEnabled = localStorage.getItem('vibrationEnabled') !== 'false';
       if (vibrationEnabled) {
         Haptics.vibrate({ duration: 80 }).catch((err) => {
@@ -238,7 +229,7 @@ export const App: React.FC = () => {
         });
       }
     }
-  }, [gameState?.currentRound?.currentPlayerIndex, gameState?.status, playerId]);
+  }, [activeTurnPlayerId, gameStatus, playerId]);
 
   // Global sound click listener
   useEffect(() => {
@@ -259,9 +250,6 @@ export const App: React.FC = () => {
       await initPersistentStorage();
       setStorageInitialized(true);
 
-      // Configure native local reminders on slots
-      await setupLocalNotifications();
-
       let id = localStorage.getItem('tickPlayerId');
       if (!id) {
         id = 'USR_' + Math.random().toString(36).substring(2, 8).toUpperCase();
@@ -269,9 +257,22 @@ export const App: React.FC = () => {
       }
       setPlayerId(id);
 
-      // Check connectivity first — avoid attempting network calls when offline
+      // Schedule native local reminders asynchronously so permission prompts never block app startup
+      void setupLocalNotifications().catch(() => {});
+
+      // Restore offline game immediately even when device has no internet connection
+      const activeGameId = localStorage.getItem('activeGameId');
+      if (activeGameId === 'LOCAL_GAME') {
+        if (localStorage.getItem('localGameState')) {
+          connect('LOCAL_GAME', id, false, true);
+          setScreen('table');
+          return;
+        }
+        localStorage.removeItem('activeGameId');
+      }
+
+      // Skip network calls when offline — allow instant offline AI play without blocking alert
       if (!navigator.onLine) {
-        alert('No internet connection');
         return;
       }
 
@@ -284,18 +285,17 @@ export const App: React.FC = () => {
             savePersistentItem('tickMatchHistory', JSON.stringify(result.history));
           }
         }
-      } catch (_) {
+      } catch {
         // Silently ignore — local data is always the fallback
       }
 
-      const activeGameId = localStorage.getItem('activeGameId');
       if (activeGameId) {
         try {
           const res = await fetch(`${apiBase}/api/game/${activeGameId}?playerId=${id}`);
           if (res.ok) {
             const data = await res.json();
-            const isInGame = data.players?.some((p: any) => p.id === id);
-            const isSpectator = data.spectators?.some((s: any) => s.id === id);
+            const isInGame = data.players?.some((p: { id: string }) => p.id === id);
+            const isSpectator = data.spectators?.some((s: { id: string }) => s.id === id);
             if ((isInGame || isSpectator) && data.status !== 'GAME_OVER') {
               connect(activeGameId, id, isSpectator);
               setScreen('table');
@@ -317,7 +317,7 @@ export const App: React.FC = () => {
 
   // Listen for Capacitor App state changes (pause/resume) to handle fast reconnection on mobile
   useEffect(() => {
-    if (!(window as any).Capacitor) return;
+    if (!(window as unknown as { Capacitor?: unknown }).Capacitor) return;
 
     const listenerPromise = CapacitorApp.addListener('appStateChange', ({ isActive }) => {
       console.log('[App] App state changed, isActive:', isActive);
@@ -343,17 +343,23 @@ export const App: React.FC = () => {
         const isSpectatorStillInGame = gameState.spectators?.some(s => s.id === playerId);
         if (gameState.spectators && !isSpectatorStillInGame) {
           localStorage.removeItem('activeGameId');
-          disconnect();
-          setScreen('menu');
-          setIsKicked(true);
+          const t = setTimeout(() => {
+            disconnect();
+            setScreen('menu');
+            setIsKicked(true);
+          }, 0);
+          return () => clearTimeout(t);
         }
       } else if (gameState.players) {
         const isPlayerStillInGame = gameState.players.some(p => p.id === playerId);
         if (!isPlayerStillInGame) {
           localStorage.removeItem('activeGameId');
-          disconnect();
-          setScreen('menu');
-          setIsKicked(true);
+          const t = setTimeout(() => {
+            disconnect();
+            setScreen('menu');
+            setIsKicked(true);
+          }, 0);
+          return () => clearTimeout(t);
         }
       }
     }
@@ -363,7 +369,7 @@ export const App: React.FC = () => {
 
   // Check for updates on startup (runs once on mount, works only in native mobile app)
   useEffect(() => {
-    const isNativeMobileApp = !!(window as any).Capacitor;
+    const isNativeMobileApp = !!(window as unknown as { Capacitor?: unknown }).Capacitor;
     if (isNativeMobileApp) {
       checkForUpdates()
         .then(data => {
@@ -379,10 +385,10 @@ export const App: React.FC = () => {
 
   // Deep Link listener for native Capacitor App
   useEffect(() => {
-    if (!(window as any).Capacitor) return;
+    if (!(window as unknown as { Capacitor?: unknown }).Capacitor) return;
 
     const setupUrlListener = async () => {
-      const listener = await CapacitorApp.addListener('appUrlOpen', (data: any) => {
+      const listener = await CapacitorApp.addListener('appUrlOpen', (data: { url: string }) => {
         console.log('[App] App opened with URL:', data.url);
         try {
           const parsedUrl = new URL(data.url);
@@ -405,7 +411,7 @@ export const App: React.FC = () => {
   }, []);
 
 
-  // Disable pinch-to-zoom and gesture zooming globally
+  // Disable pinch-to-zoom, gesture zooming, and long-press browser context menus globally
   useEffect(() => {
     const preventPinchZoom = (e: TouchEvent) => {
       if (e.touches.length > 1) {
@@ -417,22 +423,30 @@ export const App: React.FC = () => {
       e.preventDefault();
     };
 
+    const preventContextMenu = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      e.preventDefault();
+    };
+
     document.addEventListener('touchstart', preventPinchZoom, { passive: false });
     document.addEventListener('gesturestart', preventGestureZoom);
+    document.addEventListener('contextmenu', preventContextMenu);
 
     return () => {
       document.removeEventListener('touchstart', preventPinchZoom);
       document.removeEventListener('gesturestart', preventGestureZoom);
+      document.removeEventListener('contextmenu', preventContextMenu);
     };
   }, []);
 
-  const handleNetworkError = useCallback((error: any, defaultMessage: string) => {
+  const handleNetworkError = useCallback((error: unknown, defaultMessage: string) => {
     if (!navigator.onLine || error instanceof TypeError) {
-      alert('No internet connection');
+      showAppToast('No internet connection');
     } else {
-      alert(defaultMessage);
+      showAppToast(defaultMessage);
     }
-  }, []);
+  }, [showAppToast]);
 
   /** Saves the player name to local stats and persistent storage (DRY helper). */
   const savePlayerName = useCallback((name: string) => {
@@ -451,6 +465,7 @@ export const App: React.FC = () => {
       // Save offline configurations for connect() hook initialization
       localStorage.setItem('offline_maxRounds', settings.maxRounds.toString());
       localStorage.setItem('offline_aiCount', settings.aiCount.toString());
+      localStorage.setItem('offline_aiLevel', settings.aiLevel === 'MIXED' ? 'MEDIUM' : settings.aiLevel);
       localStorage.setItem('offline_playerName', settings.playerName);
       localStorage.removeItem('localGameState');
 
@@ -467,7 +482,7 @@ export const App: React.FC = () => {
 
   const handleFindMatchSuccess = async (gameId: string, name: string) => {
     if (!navigator.onLine) {
-      alert('No internet connection');
+      showAppToast('No internet connection');
       return;
     }
     try {
@@ -483,7 +498,7 @@ export const App: React.FC = () => {
 
   const handleCreateOnline = async (name: string, maxRounds: number) => {
     if (!navigator.onLine) {
-      alert('No internet connection');
+      showAppToast('No internet connection');
       return;
     }
     try {
@@ -516,7 +531,7 @@ export const App: React.FC = () => {
 
   const handleJoinOnline = useCallback(async (gameId: string, name: string) => {
     if (!navigator.onLine) {
-      alert('No internet connection');
+      showAppToast('No internet connection');
       return;
     }
     try {
@@ -532,7 +547,7 @@ export const App: React.FC = () => {
 
       if (!joinRes.ok) {
         const errorData = await joinRes.json();
-        alert(errorData.error || 'Failed to join room');
+        showAppToast(errorData.error || 'Failed to join room');
         return;
       }
 
@@ -544,7 +559,7 @@ export const App: React.FC = () => {
       console.error('Failed to join online game', e);
       handleNetworkError(e, 'Error joining room. Check the code and try again.');
     }
-  }, [apiBase, playerId, connect, savePlayerName, handleNetworkError]);
+  }, [apiBase, playerId, connect, savePlayerName, handleNetworkError, showAppToast]);
 
   // Handle URL deep link room join (Web & Native pending)
   // This effect is placed AFTER handleJoinOnline declaration to avoid TS2448
@@ -552,11 +567,13 @@ export const App: React.FC = () => {
     if (storageInitialized && playerId && screen === 'menu' && navigator.onLine) {
       if (pendingRoomCode) {
         const roomCode = pendingRoomCode;
-        setPendingRoomCode(null);
         const stats = getLocalStats();
         const name = stats.name || 'Player';
-        handleJoinOnline(roomCode, name);
-        return;
+        const t = setTimeout(() => {
+          setPendingRoomCode(null);
+          handleJoinOnline(roomCode, name);
+        }, 0);
+        return () => clearTimeout(t);
       }
 
       const params = new URLSearchParams(window.location.search);
@@ -566,14 +583,15 @@ export const App: React.FC = () => {
         window.history.replaceState({}, document.title, window.location.pathname);
         const stats = getLocalStats();
         const name = stats.name || 'Player';
-        handleJoinOnline(roomParam, name);
+        const t = setTimeout(() => handleJoinOnline(roomParam, name), 0);
+        return () => clearTimeout(t);
       }
     }
   }, [storageInitialized, playerId, screen, pendingRoomCode, handleJoinOnline]);
 
   const handleSpectateOnline = async (gameId: string, name: string) => {
     if (!navigator.onLine) {
-      alert('No internet connection');
+      showAppToast('No internet connection');
       return;
     }
     try {
@@ -587,7 +605,7 @@ export const App: React.FC = () => {
 
       if (!spectateRes.ok) {
         const errorData = await spectateRes.json();
-        alert(errorData.error || 'Failed to spectate room');
+        showAppToast(errorData.error || 'Failed to spectate room');
         return;
       }
 
@@ -724,72 +742,92 @@ export const App: React.FC = () => {
               </div>
             </div>
           )}
-          <GameTable
-            gameState={gameState}
-            currentPlayerId={playerId}
-            isSpectator={isSpectator}
-            onDraw={drawCard}
-            onDiscard={discardCard}
-            onDiscardMulti={discardMultipleCards}
-            onTick={declareTick}
-            onEndTurn={endTurn}
-            onLeave={handleLeave}
-            onReady={markReady}
-            latestReaction={latestReaction}
-            onSendReaction={sendReaction}
-            stompClientRef={stompClientRef}
-            connected={connected}
-            chatMessages={chatMessages}
-            onSendChatMessage={sendChatMessage}
-            isOffline={isOffline}
-          />
-
-          {/* Round Results Screen Overlay */}
-          {gameState.status === 'ROUND_OVER' && (
-            <RoundResultModal
+          <Suspense fallback={null}>
+            <GameTable
               gameState={gameState}
               currentPlayerId={playerId}
-              onNextRound={(gameState.isMultiplayer || (gameState as any).multiplayer) ? startNextRound : markReady}
+              isSpectator={isSpectator}
+              onDraw={drawCard}
+              onDiscard={discardCard}
+              onDiscardMulti={discardMultipleCards}
+              onTick={declareTick}
+              onEndTurn={endTurn}
               onLeave={handleLeave}
-              onShowLeaderboard={endGame}
+              onReady={markReady}
+              latestReaction={latestReaction}
+              onSendReaction={sendReaction}
+              stompClientRef={stompClientRef}
+              connected={connected}
+              chatMessages={chatMessages}
+              onSendChatMessage={sendChatMessage}
+              isOffline={isOffline}
             />
-          )}
 
-          {/* Game Over Leaderboard Overlay */}
-          {gameState.status === 'GAME_OVER' && (
-            <GameOverModal
-              gameState={gameState}
-              currentPlayerId={playerId}
-              onPlayAgain={startNewGame}
-              onMainMenu={handleLeave}
-            />
-          )}
+            {/* Round Results Screen Overlay */}
+            {gameState.status === 'ROUND_OVER' && (
+              <RoundResultModal
+                gameState={gameState}
+                currentPlayerId={playerId}
+                onNextRound={(gameState.isMultiplayer || (gameState as SanitizedGame & { multiplayer?: boolean }).multiplayer) ? startNextRound : markReady}
+                onLeave={handleLeave}
+                onShowLeaderboard={endGame}
+              />
+            )}
+
+            {/* Game Over Leaderboard Overlay */}
+            {gameState.status === 'GAME_OVER' && (
+              <GameOverModal
+                gameState={gameState}
+                currentPlayerId={playerId}
+                onPlayAgain={startNewGame}
+                onMainMenu={handleLeave}
+              />
+            )}
+          </Suspense>
         </>
       )}
 
       {/* Inactivity Warning Modal */}
-      <InactivityKickModal isOpen={isKicked} onClose={() => setIsKicked(false)} />
+      {isKicked && (
+        <Suspense fallback={null}>
+          <InactivityKickModal isOpen={isKicked} onClose={() => setIsKicked(false)} />
+        </Suspense>
+      )}
 
       {update && (
-        <UpdateModal
-          version={update.version}
-          apkUrl={update.apkUrl}
-        />
+        <Suspense fallback={null}>
+          <UpdateModal
+            version={update.version}
+            storeUrl={update.storeUrl || update.apkUrl || 'https://play.google.com/store/apps/details?id=com.yuvina.app'}
+          />
+        </Suspense>
       )}
 
       {/* Onboarding Tutorial Modal */}
-      <TutorialModal
-        isOpen={showTutorial}
-        onClose={() => {
-          savePersistentItem('hasSeenTutorial', 'true');
-          setShowTutorial(false);
-        }}
-      />
+      {showTutorial && (
+        <Suspense fallback={null}>
+          <TutorialModal
+            isOpen={showTutorial}
+            onClose={() => {
+              savePersistentItem('hasSeenTutorial', 'true');
+              setShowTutorial(false);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {/* Native-style Toast Banner */}
+      {appToast && (
+        <div className="app-native-toast" role="status" aria-live="polite">
+          <span>⚠️</span>
+          <span>{appToast}</span>
+        </div>
+      )}
 
       {/* Back Button Leave Confirmation Modal */}
       {showAppLeaveConfirm && (
         <div className="modal-overlay" onClick={() => setShowAppLeaveConfirm(false)}>
-          <div className="modal-content glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '320px', textAlign: 'center', padding: '24px' }}>
+          <div className="modal-content glass-panel app-sheet-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: '320px', textAlign: 'center', padding: '24px' }}>
             <h2 style={{ marginBottom: '16px', fontSize: '1.4rem' }}>Leave Game?</h2>
             <p style={{ marginBottom: '24px', color: 'var(--color-text-muted)', fontSize: '1rem' }}>
               Are you sure you want to leave the game? Your current progress will be lost.
@@ -820,7 +858,7 @@ export const App: React.FC = () => {
       {/* Back Button Exit Application Confirmation Modal */}
       {showExitConfirm && (
         <div className="modal-overlay" onClick={() => setShowExitConfirm(false)}>
-          <div className="modal-content glass-panel" onClick={e => e.stopPropagation()} style={{ maxWidth: '320px', textAlign: 'center', padding: '24px' }}>
+          <div className="modal-content glass-panel app-sheet-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: '320px', textAlign: 'center', padding: '24px' }}>
             <h2 style={{ marginBottom: '16px', fontSize: '1.4rem' }}>Exit Game?</h2>
             <p style={{ marginBottom: '24px', color: 'var(--color-text-muted)', fontSize: '1rem' }}>
               Are you sure you want to exit the game?

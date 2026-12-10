@@ -147,7 +147,7 @@ const MISSION_TEMPLATES: MissionTemplate[] = [
     type: 'lowScoreWin',
     icon: '⭐',
     goals: [5, 10, 15],
-    labelFn: (_n) => 'Low-Score Victory',
+    labelFn: () => 'Low-Score Victory',
     descFn: (n) => `Win a game with total score ≤ ${n} pts`,
   },
   {
@@ -295,7 +295,7 @@ function loadState(): DailyState {
       if (!state.selectedTableFelt) state.selectedTableFelt = 'emerald_green';
       return state;
     }
-  } catch (_) { /* ignore */ }
+  } catch { /* ignore */ }
   return createDefault();
 }
 
@@ -319,7 +319,7 @@ function saveState(state: DailyState): void {
  * Call this on app start and when opening the Daily panel.
  */
 export function initDailyState(): DailyState {
-  let state = loadState();
+  const state = loadState();
   const today = getTodayStr();
 
   if (state.lastLoginDate !== today) {
@@ -402,7 +402,7 @@ export function getDailyRewardsForState(state: DailyState): DailyReward[] {
   }
 
   // Day 2 Coins (Frame replacement)
-  let day2Coins = 100 + activeCycle * 50;
+  const day2Coins = 100 + activeCycle * 50;
 
   // Day 3 Card Back
   let day3BackId = 'holographic';
@@ -463,32 +463,32 @@ export function getDailyRewardsForState(state: DailyState): DailyReward[] {
     day7Desc = 'Golden Card Back + 500 coins!';
   } else if (activeCycle === 2) {
     day7Label = 'Mega Pack';
-    day7Desc = 'Obsidian Card Back + Gold Aura Frame + 1000 coins!';
+    day7Desc = 'Obsidian Card Back + 1000 coins!';
     day7Icon = '🔮';
     day7Coins = 1000;
   } else if (activeCycle === 3) {
     day7Label = 'Royal Pack';
-    day7Desc = 'Royal Crown Frame + 1500 coins!';
+    day7Desc = 'Royal Bonus + 1500 coins!';
     day7Icon = '👑';
     day7Coins = 1500;
   } else if (activeCycle === 4) {
     day7Label = 'Cyber Pack';
-    day7Desc = 'Cyberpunk Card Back + Cyberpunk Frame + 2000 coins!';
+    day7Desc = 'Cyberpunk Card Back + 2000 coins!';
     day7Icon = '💻';
     day7Coins = 2000;
   } else if (activeCycle === 5) {
     day7Label = 'Lava Pack';
-    day7Desc = 'Volcanic Lava Card Back + Lava Frame + 2500 coins!';
+    day7Desc = 'Volcanic Lava Card Back + 2500 coins!';
     day7Icon = '🌋';
     day7Coins = 2500;
   } else if (activeCycle === 6) {
     day7Label = 'Cosmic Pack';
-    day7Desc = 'Cosmic Nebula Card Back + Cosmic Frame + 3000 coins!';
+    day7Desc = 'Cosmic Nebula Card Back + 3000 coins!';
     day7Icon = '🌌';
     day7Coins = 3000;
   } else if (activeCycle === 7) {
     day7Label = 'Dragon Emperor Pack';
-    day7Desc = 'Dragon Scale Card Back + Dragon Frame + 5000 coins!';
+    day7Desc = 'Dragon Scale Card Back + 5000 coins!';
     day7Icon = '👑';
     day7Coins = 5000;
   }
@@ -772,7 +772,7 @@ export function getDailyRewardForDay(streakDay: number, state: DailyState): Dail
 
 /** Purchase a shop item. Returns updated state. */
 export function purchaseShopItem(itemType: 'cardBack' | 'avatar' | 'tableFelt' | 'avatarPic', itemId: string, price: number): DailyState {
-  let state = loadState();
+  const state = loadState();
   if (state.coins < price) return state;
   
   if (itemType === 'cardBack') {
@@ -798,7 +798,7 @@ export function purchaseShopItem(itemType: 'cardBack' | 'avatar' | 'tableFelt' |
 
 /** Equip a purchased shop item. Returns updated state. */
 export function equipShopItem(itemType: 'cardBack' | 'avatar' | 'tableFelt' | 'avatarPic', itemId: string): DailyState {
-  let state = loadState();
+  const state = loadState();
   
   if (itemType === 'cardBack') {
     if (!state.unlockedCardBacks.includes(itemId)) return state;

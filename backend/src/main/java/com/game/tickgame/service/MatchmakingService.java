@@ -3,6 +3,7 @@ package com.game.tickgame.service;
 import com.game.tickgame.model.AiLevel;
 import com.game.tickgame.model.Game;
 import com.game.tickgame.model.Player;
+import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
@@ -64,6 +65,9 @@ public class MatchmakingService {
      */
     public int enqueue(String playerId, String name, String avatar, String avatarPic) {
         synchronized (lock) {
+            long cutoff = System.currentTimeMillis() - 180_000L; // Evict stale entries older than 3 min
+            queue.removeIf(e -> e.enqueuedAt < cutoff);
+
             // Prevent duplicate entries
             boolean alreadyQueued = queue.stream().anyMatch(e -> e.playerId.equals(playerId));
             if (!alreadyQueued) {
@@ -161,10 +165,13 @@ public class MatchmakingService {
         game.setMultiplayer(true);
         game.setGameMode("MATCHMAKING");
 
-        // Add human players
+        // Add human players and mark ready so matchmade games start immediately
         for (QueueEntry entry : participants) {
             try {
-                gameEngine.addPlayer(gameId, entry.playerId, entry.name, false, null, entry.avatar, entry.avatarPic);
+                Player p = gameEngine.addPlayer(gameId, entry.playerId, entry.name, false, null, entry.avatar, entry.avatarPic);
+                if (p != null) {
+                    p.setReady(true);
+                }
             } catch (Exception ex) {
                 System.err.println("[MATCHMAKING] Failed to add player " + entry.playerId + ": " + ex.getMessage());
             }
@@ -181,6 +188,11 @@ public class MatchmakingService {
             } catch (Exception ex) {
                 System.err.println("[MATCHMAKING] Failed to add bot: " + ex.getMessage());
             }
+        }
+
+        // Start Round 1 right away so AFK players in lobby cannot stall matchmaking
+        if (game.getPlayers().size() >= 2) {
+            gameEngine.startNewGame(gameId);
         }
 
         gamePersistenceService.saveGame(game);
@@ -213,5 +225,10 @@ public class MatchmakingService {
             this.avatarPic = avatarPic != null ? avatarPic : "none";
             this.enqueuedAt = System.currentTimeMillis();
         }
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        scheduler.shutdownNow();
     }
 }

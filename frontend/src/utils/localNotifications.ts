@@ -16,7 +16,7 @@ const REMINDER_MESSAGES = [
  */
 export async function setupLocalNotifications(): Promise<void> {
   // Only run inside native Capacitor mobile apps
-  if (!(window as any).Capacitor) {
+  if (!(window as unknown as { Capacitor?: unknown }).Capacitor) {
     return;
   }
 

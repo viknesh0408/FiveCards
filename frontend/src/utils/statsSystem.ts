@@ -71,7 +71,9 @@ export const getLocalStats = (): PlayerStats => {
         ...parsed,
         name // ensure name is always kept in sync with tickPlayerName
       };
-    } catch (_) {}
+    } catch {
+      // ignore corrupted stats cache and fall back to migration
+    }
   }
 
   // Support legacy migration if new values are not set
@@ -95,7 +97,9 @@ export const getLocalStats = (): PlayerStats => {
   try {
     legacyGames = parseInt(localStorage.getItem('playerGamesPlayed') || '0', 10);
     legacyWins = parseInt(localStorage.getItem('playerWins') || '0', 10);
-  } catch (_) {}
+  } catch {
+    // ignore invalid legacy stats integers
+  }
 
   const gamesPlayedTotal = gamesPlayedTotalVal !== null ? parseInt(gamesPlayedTotalVal, 10) : legacyGames;
   const gamesPlayedOffline = gamesPlayedOfflineVal !== null ? parseInt(gamesPlayedOfflineVal, 10) : 0;
@@ -123,7 +127,9 @@ export const getLocalStats = (): PlayerStats => {
       const legacyRaw = localStorage.getItem('playerRecentForm');
       if (legacyRaw) recentForm = JSON.parse(legacyRaw);
     }
-  } catch (_) {}
+  } catch {
+    // ignore malformed recentForm JSON
+  }
 
   const migratedStats: PlayerStats = {
     name,
@@ -236,7 +242,7 @@ export const getMatchHistory = (): MatchHistoryEntry[] => {
   try {
     const raw = localStorage.getItem('tickMatchHistory');
     return raw ? JSON.parse(raw) : [];
-  } catch (_) {
+  } catch {
     return [];
   }
 };

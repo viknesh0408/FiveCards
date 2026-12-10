@@ -46,6 +46,11 @@ export function useVoiceChat({
     isMutedRef.current = isMuted;
   }, [isMuted]);
 
+  const isSpeakerMutedRef = useRef<boolean>(false);
+  useEffect(() => {
+    isSpeakerMutedRef.current = isSpeakerMuted;
+  }, [isSpeakerMuted]);
+
   // Local mic stream
   const localStreamRef = useRef<MediaStream | null>(null);
 
@@ -55,12 +60,13 @@ export function useVoiceChat({
   // Map of peerId -> <audio> element
   const audioElementsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
 
-  // Speaking detection: AudioContext + AnalyserNode per peer
+  // Speaking detection: single shared AudioContext + AnalyserNode per peer
+  const analyserCtxRef = useRef<AudioContext | null>(null);
   const analyserNodesRef = useRef<Map<string, { analyser: AnalyserNode; buffer: Uint8Array<ArrayBuffer> }>>(new Map());
   const speakingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   // STOMP signaling subscription ref
-  const signalSubRef = useRef<any>(null);
+  const signalSubRef = useRef<{ unsubscribe: () => void } | null>(null);
 
   // ─── Helpers ──────────────────────────────────────────────────────────────
 
@@ -95,15 +101,22 @@ export function useVoiceChat({
       if (!audio) {
         audio = document.createElement('audio');
         audio.autoplay = true;
-        (audio as any).playsInline = true;
+        (audio as HTMLAudioElement & { playsInline?: boolean }).playsInline = true;
         audioElementsRef.current.set(peerId, audio);
       }
       audio.srcObject = event.streams[0];
-      audio.muted = isSpeakerMuted;
+      audio.muted = isSpeakerMutedRef.current;
 
-      // Speaking detection via AudioContext AnalyserNode
+      // Speaking detection via a single shared AudioContext + per-peer AnalyserNode
       try {
-        const ctx = new AudioContext();
+        if (!analyserCtxRef.current || analyserCtxRef.current.state === 'closed') {
+          const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+          analyserCtxRef.current = new AudioCtx();
+        }
+        const ctx = analyserCtxRef.current;
+        if (ctx.state === 'suspended') {
+          ctx.resume().catch(() => {});
+        }
         const source = ctx.createMediaStreamSource(event.streams[0]);
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 256;
@@ -148,7 +161,12 @@ export function useVoiceChat({
 
   // ─── Handle incoming signaling messages ───────────────────────────────────
 
-  const handleSignal = useCallback(async (payload: any) => {
+  const handleSignal = useCallback(async (payload: {
+    type?: string;
+    fromPlayerId?: string;
+    sdp?: RTCSessionDescriptionInit;
+    candidate?: RTCIceCandidateInit;
+  }) => {
     const { type, fromPlayerId, sdp, candidate } = payload;
     if (!fromPlayerId || fromPlayerId === currentPlayerId) return;
 
@@ -160,6 +178,7 @@ export function useVoiceChat({
         pc = createPeerConnection(fromPlayerId);
         addLocalTracks(pc);
       }
+      if (!sdp) return;
       try {
         await pc.setRemoteDescription(new RTCSessionDescription(sdp));
         const answer = await pc.createAnswer();
@@ -169,7 +188,7 @@ export function useVoiceChat({
         console.error('[Voice] Failed to handle offer from', fromPlayerId, e);
       }
     } else if (type === 'answer') {
-      if (!pc) return;
+      if (!pc || !sdp) return;
       try {
         await pc.setRemoteDescription(new RTCSessionDescription(sdp));
       } catch (e) {
@@ -219,6 +238,10 @@ export function useVoiceChat({
     audioElementsRef.current.forEach((el) => { el.srcObject = null; });
     audioElementsRef.current.clear();
     analyserNodesRef.current.clear();
+    if (analyserCtxRef.current && analyserCtxRef.current.state !== 'closed') {
+      analyserCtxRef.current.close().catch(() => {});
+      analyserCtxRef.current = null;
+    }
     stopSpeakingDetection();
   }, [stopSpeakingDetection]);
 
@@ -247,8 +270,9 @@ export function useVoiceChat({
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
         localStreamRef.current = stream;
         setHasPermission(true);
-      } catch (e: any) {
-        if (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError') {
+      } catch (e: unknown) {
+        const errName = e instanceof Error ? e.name : '';
+        if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
           setHasPermission(false);
           console.warn('[Voice] Microphone permission denied');
         } else {
@@ -292,7 +316,11 @@ export function useVoiceChat({
     closePeers();
     stopLocalStream();
     if (signalSubRef.current) {
-      try { signalSubRef.current.unsubscribe(); } catch (_) {}
+      try {
+        signalSubRef.current.unsubscribe();
+      } catch {
+        // ignore unsubscribe error on disconnect
+      }
       signalSubRef.current = null;
     }
     setIsVoiceEnabled(false);
@@ -353,9 +381,10 @@ export function useVoiceChat({
 
         await Promise.all(replacePromises);
         setIsMuted(false);
-      } catch (e: any) {
+      } catch (e: unknown) {
         console.error('[Voice] Failed to re-acquire mic on unmute:', e);
-        if (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError') {
+        const errName = e instanceof Error ? e.name : '';
+        if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
           setHasPermission(false);
         }
         setIsMuted(true); // Stay muted if we can't get the mic

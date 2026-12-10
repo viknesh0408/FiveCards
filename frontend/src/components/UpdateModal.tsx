@@ -2,12 +2,12 @@ import { useState } from "react";
 
 type Props = {
   version: string;
-  apkUrl: string;
+  storeUrl: string;
 };
 
 export default function UpdateModal({
   version,
-  apkUrl
+  storeUrl
 }: Props) {
   const [dismissed, setDismissed] = useState(false);
 
@@ -102,9 +102,9 @@ export default function UpdateModal({
               padding: "14px 28px",
               justifyContent: "center"
             }}
-            onClick={() => window.open(apkUrl, "_blank")}
+            onClick={() => window.open(storeUrl, "_blank", "noopener,noreferrer")}
           >
-            Download Update 📥
+            Update on Play Store 🚀
           </button>
           
           <button

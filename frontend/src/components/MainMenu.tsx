@@ -1,5 +1,6 @@
 import React, { useState, useMemo, lazy, Suspense } from 'react';
 import type { AiLevel } from '../utils/gameHelpers';
+import { isLowEndDevice } from '../utils/gameHelpers';
 import { savePersistentItem } from '../utils/persistentStorage';
 import { getLocalStats, resetLocalStats, saveLocalStats, getMatchHistory } from '../utils/statsSystem';
 import type { PlayerStats } from '../utils/statsSystem';
@@ -211,7 +212,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   const [vibrationEnabled, setVibrationEnabled] = useState<boolean>(() => localStorage.getItem('vibrationEnabled') !== 'false');
   const [batterySaverEnabled, setBatterySaverEnabled] = useState<boolean>(() => {
     const saved = localStorage.getItem('batterySaverEnabled');
-    return saved !== null ? saved === 'true' : true;
+    return saved !== null ? saved === 'true' : isLowEndDevice();
   });
   const [cardGlowEnabled, setCardGlowEnabled] = useState<boolean>(() => localStorage.getItem('cardGlowEnabled') !== 'false');
   const [animIn, setAnimIn] = useState(true);
@@ -257,6 +258,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         setTempCardBack(ds.selectedCardBack || 'classic');
         setTempAvatarPic(localStorage.getItem('selected_avatar_pic') || 'none');
         setTempTableFelt(ds.selectedTableFelt || 'emerald_green');
+      }
+      if (v === 'settings') {
+        const savedBat = localStorage.getItem('batterySaverEnabled');
+        setBatterySaverEnabled(savedBat !== null ? savedBat === 'true' : isLowEndDevice());
       }
       if (v === 'main') {
         setHasDailyNotif(hasUnclaimedDaily());

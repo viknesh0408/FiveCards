@@ -11,6 +11,7 @@ import { setupLocalNotifications } from "./utils/localNotifications";
 import { getLocalStats, saveLocalStats, getMatchHistory } from './utils/statsSystem';
 import { pullAndMergeStats } from './services/statsSync';
 import type { UpdateInfo } from './utils/gameHelpers';
+import { isLowEndDevice } from './utils/gameHelpers';
 import { Haptics } from '@capacitor/haptics';
 import { App as CapacitorApp } from '@capacitor/app';
 
@@ -76,19 +77,11 @@ export const App: React.FC = () => {
     isOffline,
   } = useWebSocket();
 
-  // Initialize Battery Saver class on launch
+  // Initialize Battery Saver class immediately before async storage sync
   useEffect(() => {
     const saved = localStorage.getItem('batterySaverEnabled');
-    const isBatterySaver = saved !== null ? saved === 'true' : true;
-    if (saved === null) {
-      localStorage.setItem('batterySaverEnabled', 'true');
-    }
-
-    if (isBatterySaver) {
-      document.body.classList.add('battery-saver');
-    } else {
-      document.body.classList.remove('battery-saver');
-    }
+    const isBatterySaver = saved !== null ? saved === 'true' : isLowEndDevice();
+    document.body.classList.toggle('battery-saver', isBatterySaver);
   }, []);
 
   // Hardware/navigation back button handling for native mobile devices
@@ -245,6 +238,13 @@ export const App: React.FC = () => {
     const startup = async () => {
       // Restore any settings if localStorage was cleared
       await initPersistentStorage();
+      if (localStorage.getItem('batterySaverEnabled') === null) {
+        const defaultLowEnd = isLowEndDevice();
+        await savePersistentItem('batterySaverEnabled', defaultLowEnd ? 'true' : 'false');
+        document.body.classList.toggle('battery-saver', defaultLowEnd);
+      } else {
+        document.body.classList.toggle('battery-saver', localStorage.getItem('batterySaverEnabled') === 'true');
+      }
       setStorageInitialized(true);
 
       let id = localStorage.getItem('tickPlayerId');
@@ -659,20 +659,22 @@ export const App: React.FC = () => {
       )}
 
       {screen === 'menu' && (
-        <MainMenu
-          onStartOffline={handleStartOffline}
-          onJoinOnline={handleJoinOnline}
-          onSpectateOnline={handleSpectateOnline}
-          onCreateOnline={handleCreateOnline}
-          onShowTutorial={() => setShowTutorial(true)}
-          onFindMatchSuccess={handleFindMatchSuccess}
-          playerId={playerId}
-          apiBase={apiBase}
-          wsUrl={wsUrl}
-          onRegisterBackButton={(handler) => {
-            menuBackButtonHandlerRef.current = handler;
-          }}
-        />
+        <div key="screen-menu" className="screen-stage-enter" style={{ width: '100%', minHeight: '100%' }}>
+          <MainMenu
+            onStartOffline={handleStartOffline}
+            onJoinOnline={handleJoinOnline}
+            onSpectateOnline={handleSpectateOnline}
+            onCreateOnline={handleCreateOnline}
+            onShowTutorial={() => setShowTutorial(true)}
+            onFindMatchSuccess={handleFindMatchSuccess}
+            playerId={playerId}
+            apiBase={apiBase}
+            wsUrl={wsUrl}
+            onRegisterBackButton={(handler) => {
+              menuBackButtonHandlerRef.current = handler;
+            }}
+          />
+        </div>
       )}
 
       {screen === 'table' && !gameState && (
@@ -740,7 +742,8 @@ export const App: React.FC = () => {
             </div>
           )}
           <Suspense fallback={null}>
-            <GameTable
+            <div key="screen-table" className="screen-stage-enter" style={{ width: '100%', height: '100%' }}>
+              <GameTable
               gameState={gameState}
               currentPlayerId={playerId}
               isSpectator={isSpectator}
@@ -759,6 +762,7 @@ export const App: React.FC = () => {
               onSendChatMessage={sendChatMessage}
               isOffline={isOffline}
             />
+            </div>
 
             {/* Round Results Screen Overlay */}
             {gameState.status === 'ROUND_OVER' && (

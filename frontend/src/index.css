@@ -624,7 +624,7 @@ body::before {
   box-shadow: var(--card-shadow);
   user-select: none;
   position: relative;
-  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease, box-shadow 0.2s ease;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease, box-shadow 0.22s ease, border-color 0.16s ease;
   background: #ffffff;
   border: 1px solid rgba(0, 0, 0, 0.12);
   display: flex;
@@ -632,6 +632,10 @@ body::before {
   justify-content: space-between;
   padding: 6px;
   color: #0f172a;
+}
+
+.user-hand-cards .game-card:active {
+  transform: scale(0.95);
 }
 
 .game-card.joker {
@@ -1228,6 +1232,25 @@ body::before {
 }
 
 /* Modal Styling */
+@keyframes modal-backdrop-in {
+  0%   { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+@keyframes modal-pop-in {
+  0%   { opacity: 0; transform: translate3d(0, 18px, 0) scale(0.94); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+@keyframes screen-stage-in {
+  0%   { opacity: 0; transform: translate3d(0, 10px, 0) scale(0.99); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+.screen-stage-enter {
+  animation: screen-stage-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
 .modal-overlay {
   position: fixed;
   top: 0;
@@ -1240,6 +1263,7 @@ body::before {
   justify-content: center;
   z-index: 200;
   backdrop-filter: blur(10px);
+  animation: modal-backdrop-in 0.22s ease-out both;
 }
 
 .modal-content {
@@ -1251,6 +1275,7 @@ body::before {
   text-align: center;
   border: 1px solid rgba(255, 255, 255, 0.08);
   box-sizing: border-box;
+  animation: modal-pop-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .modal-title {
@@ -1596,6 +1621,34 @@ body::before {
     box-shadow: 0 0 25px var(--color-cyan), var(--card-shadow);
     border-color: rgba(34, 211, 238, 1);
   }
+}
+
+/* 5-second idle reminder glow on Draw Deck & "Draw from pile" button */
+@keyframes draw-reminder-pulse {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    box-shadow: 0 0 14px rgba(34, 211, 238, 0.65), 0 0 28px rgba(251, 191, 36, 0.35);
+    border-color: #22d3ee;
+  }
+  50% {
+    transform: translate3d(0, -3px, 0) scale(1.05);
+    box-shadow: 0 0 24px rgba(34, 211, 238, 0.95), 0 0 42px rgba(251, 191, 36, 0.65);
+    border-color: #fbbf24;
+  }
+}
+
+.card-pile.draw-reminder-glow .card-back,
+body.battery-saver .card-pile.draw-reminder-glow .card-back {
+  animation: draw-reminder-pulse 1.15s ease-in-out infinite !important;
+  border-width: 2px !important;
+}
+
+.btn-draw.btn-pick-pile.draw-reminder-glow,
+body.battery-saver .btn-draw.btn-pick-pile.draw-reminder-glow {
+  animation: draw-reminder-pulse 1.15s ease-in-out infinite !important;
+  background: linear-gradient(135deg, rgba(8, 145, 178, 0.38), rgba(245, 158, 11, 0.28)) !important;
+  color: #ffffff !important;
+  border: 1.5px solid #22d3ee !important;
 }
 
 .drawable-preview-badge {
@@ -3994,12 +4047,7 @@ body.battery-saver .emoji-picker-options {
   background: rgba(8, 14, 28, 0.97) !important;
 }
 
-body.battery-saver .user-hand-cards .game-card,
-body.battery-saver .top-discard-card .game-card,
-body.battery-saver .card-flip-reveal .game-card {
-  animation: none !important;
-}
-
+/* Keep lightweight one-shot card movement animations enabled even in Battery Saver */
 body.battery-saver .joker-glow,
 body.battery-saver .game-card.joker-glow,
 body.battery-saver .user-hand-cards .game-card.joker-glow,
@@ -6297,16 +6345,23 @@ body.battery-saver .hud-btn-voice.speaking {
    CARD MICRO-ANIMATION SYSTEM
    ═══════════════════════════════════════════════════════════════════════════ */
 
-/* ── 1. DRAW INTO HAND — smooth premium glide from below ── */
+/* ── 1. DRAW & DEAL INTO HAND — smooth staggered spring glide ── */
 @keyframes card-appear-hand {
-  0%   { opacity: 0; transform: translateY(24px) scale(0.94) rotate(-1.5deg); }
-  100% { opacity: 1; transform: translateY(0) scale(1) rotate(0deg); }
+  0%   { opacity: 0; transform: translate3d(0, 34px, 0) scale(0.88) rotate(-2.5deg); }
+  100% { opacity: 1; transform: translate3d(0, 0, 0) scale(1) rotate(0deg); }
 }
 
 .user-hand-cards .game-card {
-  animation: card-appear-hand 0.24s cubic-bezier(0.215, 0.61, 0.355, 1) backwards;
+  animation: card-appear-hand 0.32s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   will-change: transform, opacity;
 }
+
+.user-hand-cards .game-card:nth-child(2) { animation-delay: 25ms; }
+.user-hand-cards .game-card:nth-child(3) { animation-delay: 55ms; }
+.user-hand-cards .game-card:nth-child(4) { animation-delay: 85ms; }
+.user-hand-cards .game-card:nth-child(5) { animation-delay: 115ms; }
+.user-hand-cards .game-card:nth-child(6) { animation-delay: 145ms; }
+.user-hand-cards .game-card:nth-child(7) { animation-delay: 175ms; }
 
 .user-hand-cards.no-pick-transition .game-card {
   transition: none !important;
@@ -6317,42 +6372,67 @@ body.battery-saver .hud-btn-voice.speaking {
 }
 
 
-/* ── 2. DISCARD — directional smooth sweep ── */
+/* ── 2. DISCARD — directional GPU-accelerated sweep & Deck draw pulse ── */
+@keyframes deck-draw-pop {
+  0%   { transform: translate3d(0, 0, 0) scale(1); }
+  40%  { transform: translate3d(0, -5px, 0) scale(0.95); }
+  100% { transform: translate3d(0, 0, 0) scale(1); }
+}
+
+.draw-deck-card {
+  animation: deck-draw-pop 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
 @keyframes card-appear-discard-bottom {
-  0%  { opacity: 0; transform: translateY(80px) rotate(-2deg) scale(0.92); }
-  100%{ opacity: 1; transform: translateY(0) rotate(0deg) scale(1); }
+  0%  { opacity: 0; transform: translate3d(0, 88px, 0) rotate(-4deg) scale(1.06); }
+  100%{ opacity: 1; transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
 }
 
 @keyframes card-appear-discard-left {
-  0%  { opacity: 0; transform: translate(-80px, -20px) rotate(-8deg) scale(0.92); }
-  100%{ opacity: 1; transform: translate(0, 0) rotate(0deg) scale(1); }
+  0%  { opacity: 0; transform: translate3d(-88px, -24px, 0) rotate(-10deg) scale(1.04); }
+  100%{ opacity: 1; transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
 }
 
 @keyframes card-appear-discard-right {
-  0%  { opacity: 0; transform: translate(80px, -20px) rotate(8deg) scale(0.92); }
-  100%{ opacity: 1; transform: translate(0, 0) rotate(0deg) scale(1); }
+  0%  { opacity: 0; transform: translate3d(88px, -24px, 0) rotate(10deg) scale(1.04); }
+  100%{ opacity: 1; transform: translate3d(0, 0, 0) rotate(0deg) scale(1); }
 }
 
 @keyframes card-appear-discard-center {
-  0%  { opacity: 0; transform: scale(0.88) rotate(-1.5deg); }
+  0%  { opacity: 0; transform: scale(0.86) rotate(-2.5deg); }
   100%{ opacity: 1; transform: scale(1) rotate(0deg); }
 }
 
 .top-discard-card.discard-from-bottom .game-card {
-  animation: card-appear-discard-bottom 0.28s cubic-bezier(0.215, 0.61, 0.355, 1) backwards;
+  animation: card-appear-discard-bottom 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   will-change: transform, opacity;
 }
 .top-discard-card.discard-from-left .game-card {
-  animation: card-appear-discard-left 0.28s cubic-bezier(0.215, 0.61, 0.355, 1) backwards;
+  animation: card-appear-discard-left 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   will-change: transform, opacity;
 }
 .top-discard-card.discard-from-right .game-card {
-  animation: card-appear-discard-right 0.28s cubic-bezier(0.215, 0.61, 0.355, 1) backwards;
+  animation: card-appear-discard-right 0.34s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   will-change: transform, opacity;
 }
 .top-discard-card.discard-from-center .game-card {
-  animation: card-appear-discard-center 0.22s cubic-bezier(0.215, 0.61, 0.355, 1) backwards;
+  animation: card-appear-discard-center 0.28s cubic-bezier(0.22, 1, 0.36, 1) backwards;
   will-change: transform, opacity;
+}
+
+.mobile-draw-actions,
+.hand-controls button {
+  animation: screen-stage-in 0.22s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.mm-action-btn:active,
+.mm-me-menu-item:active,
+.mm-cta-btn:active,
+.btn-primary:active,
+.btn-secondary:active,
+.btn-danger:active,
+.btn-draw:active {
+  transform: scale(0.97) !important;
 }
 
 
@@ -9546,13 +9626,11 @@ body.battery-saver .hand-instructions-timer {
   text-shadow: none !important;
 }
 
-/* 8. Disable CSS transitions on card selection so highlights are instant.
-      A 150ms transition on every card selection triggers a repaint at ~60fps for
-      that duration — 9 repaints per tap on a 60Hz device. */
+/* 8. Lightweight GPU-only card selection & movement transitions (no box-shadow/blur repaints) */
 body.battery-saver .game-card,
 body.battery-saver .game-card.selected,
 body.battery-saver .card-back {
-  transition: none !important;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease, border-color 0.16s ease !important;
 }
 
 /* 9. CSS containment on hand + opponents containers.

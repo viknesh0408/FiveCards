@@ -13,8 +13,8 @@ android {
         applicationId "com.yuvina.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 35
-        versionName "1.0"
+        versionCode 37
+        versionName "1.2"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -71,4 +71,28 @@ try {
     }
 } catch(Exception e) {
     logger.info("google-services.json not found, google-services plugin not applied. Push Notifications won't work")
+}
+
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+
+def releaseVersionName = android.defaultConfig.versionName
+def workspaceRootDir = rootProject.projectDir.parentFile.parentFile
+
+tasks.register('copyReleaseBundleToRoot') {
+    def sourceBundle = layout.buildDirectory.file('outputs/bundle/release/app-release.aab')
+    def targetBundle = new File(workspaceRootDir, "fivecards-${releaseVersionName}.aab")
+    doLast {
+        def src = sourceBundle.get().asFile.toPath()
+        if (Files.exists(src)) {
+            Files.copy(src, targetBundle.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            println "Copied release bundle to: ${targetBundle.absolutePath}"
+        }
+    }
+}
+
+afterEvaluate {
+    tasks.named('bundleRelease').configure {
+        finalizedBy('copyReleaseBundleToRoot')
+    }
 }

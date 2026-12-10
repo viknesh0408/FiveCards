@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react';
 import type { SanitizedGame, SanitizedPlayer, Spectator, ChatMessage } from '../hooks/useWebSocket';
 import type { Card as CardType } from '../utils/gameHelpers';
 import { getRankDisplay, getAvatarPic, calculateHandValue } from '../utils/gameHelpers';
@@ -211,6 +211,7 @@ const HandCardItem = React.memo<HandCardItemProps>(({
       onTouchMove={onTouchMove}
       onTouchEnd={handleTouchEnd}
       dataIndex={index}
+      dataClientId={card.clientId}
     />
   );
 });
@@ -441,6 +442,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [selectedClientIds, setSelectedClientIds] = useState<string[]>([]);
   const [isPickingFromPile, setIsPickingFromPile] = useState<boolean>(false);
   const [animateHand, setAnimateHand] = useState<boolean>(true);
+  const [drawIdleGlow, setDrawIdleGlow] = useState<boolean>(false);
   const drawTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showScoreboard, setShowScoreboard] = useState<boolean>(false);
   const [showDeclareConfirm, setShowDeclareConfirm] = useState<boolean>(false);
@@ -658,6 +660,8 @@ export const GameTable: React.FC<GameTableProps> = ({
   const draggedIndexRef = useRef<number | null>(null);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const touchHasMovedRef = useRef<boolean>(false);
+  const handContainerRef = useRef<HTMLDivElement | null>(null);
+  const prevCardLeftsRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     const discardPile = currentRound?.discardPile || [];
@@ -915,6 +919,49 @@ export const GameTable: React.FC<GameTableProps> = ({
   useEffect(() => {
     orderedHandRef.current = orderedHand;
   }, [orderedHand]);
+
+  // Smooth GPU FLIP horizontal slide when cards sort, shift, or close gaps after discard/draw
+  useLayoutEffect(() => {
+    const container = handContainerRef.current;
+    if (!container) return;
+    const cardEls = container.querySelectorAll<HTMLElement>('[data-client-id]');
+    const nextLefts = new Map<string, number>();
+    const animTimers: number[] = [];
+    const rafIds: number[] = [];
+
+    cardEls.forEach((el) => {
+      const cid = el.getAttribute('data-client-id');
+      if (!cid) return;
+      const rect = el.getBoundingClientRect();
+      nextLefts.set(cid, rect.left);
+
+      if (animateHand && draggedIndexRef.current === null) {
+        const prevLeft = prevCardLeftsRef.current.get(cid);
+        if (prevLeft !== undefined) {
+          const dx = prevLeft - rect.left;
+          if (Math.abs(dx) > 2 && Math.abs(dx) < 650) {
+            el.style.transition = 'none';
+            el.style.transform = `translate3d(${dx}px, 0, 0)`;
+            const raf = requestAnimationFrame(() => {
+              el.style.transition = 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1)';
+              el.style.transform = '';
+              const timer = window.setTimeout(() => {
+                el.style.transition = '';
+              }, 300);
+              animTimers.push(timer);
+            });
+            rafIds.push(raf);
+          }
+        }
+      }
+    });
+
+    prevCardLeftsRef.current = nextLefts;
+    return () => {
+      rafIds.forEach(cancelAnimationFrame);
+      animTimers.forEach(clearTimeout);
+    };
+  }, [orderedHand, animateHand]);
   // Wait, did I discard during my turn? 
   // If my hand is 5, isMyTurn is true, and I haven't drawn yet: then hasDrawn is false, and I must draw.
   // If I have drawn, hand is 6, must discard.
@@ -955,6 +1002,21 @@ export const GameTable: React.FC<GameTableProps> = ({
   const currentTurnIndex = currentRound ? currentRound.currentPlayerIndex : -1;
   const hasDiscardedThisTurn = currentRound ? currentRound.hasDiscardedThisTurn : false;
   const needsToDraw = currentRound ? currentRound.needsToDraw : false;
+  const waitingToPickFromPile = status === 'IN_PROGRESS' && isMyTurn && !!currentRound && !currentRound.roundEnded && hasDiscardedThisTurn && needsToDraw;
+
+  // Highlight Deck + "Draw from pile" button if player dropped card(s) and hasn't drawn within 5 seconds
+  useEffect(() => {
+    if (!waitingToPickFromPile) {
+      const resetTimer = setTimeout(() => setDrawIdleGlow(false), 0);
+      return () => clearTimeout(resetTimer);
+    }
+    const idleTimer = setTimeout(() => {
+      setDrawIdleGlow(true);
+    }, 5000);
+    return () => {
+      clearTimeout(idleTimer);
+    };
+  }, [waitingToPickFromPile, currentTurnIndex]);
 
   const drawableDiscardCard = useMemo((): CardType | null => {
     if (!currentRound || !currentRound.discardPile || currentRound.discardPile.length === 0) return null;
@@ -1448,12 +1510,14 @@ export const GameTable: React.FC<GameTableProps> = ({
 
                 {/* Draw Stack */}
                 <div
-                  className={`card-pile ${isMyTurn && hasDiscardedThisTurn && needsToDraw ? 'interactive glow-cyan' : ''} ${tutorialActive && tutorialSteps[tutorialStep].targetClass === 'tutorial-step-draw' ? 'tutorial-highlight' : ''}`}
+                  className={`card-pile ${isMyTurn && hasDiscardedThisTurn && needsToDraw ? 'interactive glow-cyan' : ''} ${drawIdleGlow ? 'draw-reminder-glow' : ''} ${tutorialActive && tutorialSteps[tutorialStep].targetClass === 'tutorial-step-draw' ? 'tutorial-highlight' : ''}`}
                   style={{ cursor: isMyTurn && hasDiscardedThisTurn && needsToDraw ? 'pointer' : 'default' }}
                   onClick={() => { if (isMyTurn && hasDiscardedThisTurn && needsToDraw) handleDraw(false); }}
                 >
                   <span className="pile-label">Deck</span>
-                  <Card isBack={true} cardBack={selectedBack} glowEnabled={cardGlowEnabled} />
+                  <div key={currentRound.drawPileSize} className="draw-deck-card">
+                    <Card isBack={true} cardBack={selectedBack} glowEnabled={cardGlowEnabled} />
+                  </div>
                   <div className="card-pile-count">{currentRound.drawPileSize}</div>
                 </div>
 
@@ -1507,7 +1571,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                     {currentRound.firstTurnCompleted ? 'Pick dropped card' : 'Pick open card'}
                   </button>
                   <button
-                    className="btn-draw btn-pick-pile"
+                    className={`btn-draw btn-pick-pile ${drawIdleGlow ? 'draw-reminder-glow' : ''}`}
                     onClick={() => handleDraw(false)}
                   >
                     Draw from pile
@@ -1662,7 +1726,7 @@ export const GameTable: React.FC<GameTableProps> = ({
             </div>
           </div>
         ) : (
-          <div className={`user-hand-cards ${isPickingFromPile ? 'no-pick-transition' : ''} ${!animateHand ? 'no-appear-animation' : ''} ${tutorialActive && tutorialSteps[tutorialStep].targetClass === 'user-hand-cards' ? 'tutorial-highlight' : ''}`} style={{ position: 'relative', overflow: 'visible' }}>
+          <div ref={handContainerRef} className={`user-hand-cards ${isPickingFromPile ? 'no-pick-transition' : ''} ${!animateHand ? 'no-appear-animation' : ''} ${tutorialActive && tutorialSteps[tutorialStep].targetClass === 'user-hand-cards' ? 'tutorial-highlight' : ''}`} style={{ position: 'relative', overflow: 'visible' }}>
             {!isSpectator && self && self.hand && self.hand.length > 1 && (
               <button 
                 className="hand-sort-button" 

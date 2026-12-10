@@ -1,6 +1,7 @@
-# Android Keystores & Signing Credentials
+# Android Keystores, Signing Credentials & Release Bundles
 *.jks
 *.keystore
 *.p12
 *.pem
+*.aab
 keystore.properties

@@ -15,6 +15,31 @@ export interface UpdateInfo {
 }
 
 /**
+ * Detects whether the current device is low-end (low RAM, <=4 CPU cores,
+ * reduced-motion preference, or low-DPI small viewport) so Battery Saver
+ * defaults ON for low-end phones and OFF for high-end phones on first install.
+ */
+export const isLowEndDevice = (): boolean => {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return true;
+
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const mem = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : null;
+  const cores = typeof navigator.hardwareConcurrency === 'number' ? navigator.hardwareConcurrency : null;
+
+  if (mem !== null && mem <= 3) return true;
+  if (mem !== null && mem <= 4 && cores !== null && cores <= 4) return true;
+  if (cores !== null && cores <= 4) return true;
+
+  const minScreen = Math.min(window.screen?.width || 0, window.screen?.height || 0);
+  if (minScreen > 0 && minScreen <= 360 && (window.devicePixelRatio || 1) < 2) {
+    return true;
+  }
+
+  return false;
+};
+
+/**
  * Resolves the avatar picture ID for a player.
  * Shared across GameTable, GameOverModal and RoundResultModal.
  *

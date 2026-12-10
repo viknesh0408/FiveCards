@@ -16,6 +16,7 @@ interface CardProps {
   onTouchMove?: (e: React.TouchEvent) => void;
   onTouchEnd?: (e: React.TouchEvent) => void;
   dataIndex?: number;
+  dataClientId?: string;
   jokerRank?: string | null;
   cardBack?: string;
   glowEnabled?: boolean;
@@ -35,6 +36,7 @@ export const Card = React.memo<CardProps>(({
   onTouchMove,
   onTouchEnd,
   dataIndex,
+  dataClientId,
   jokerRank,
   cardBack,
   glowEnabled,
@@ -55,6 +57,7 @@ export const Card = React.memo<CardProps>(({
         onTouchMove={onTouchMove}
         onTouchEnd={onTouchEnd}
         data-index={dataIndex}
+        data-client-id={dataClientId}
       >
         <div className="card-back-pattern">
           <div className="card-back-logo">5T</div>
@@ -84,6 +87,7 @@ export const Card = React.memo<CardProps>(({
       onTouchMove={onTouchMove}
       onTouchEnd={onTouchEnd}
       data-index={dataIndex}
+      data-client-id={dataClientId}
     >
       {isPrintedJoker ? (
         <img 

@@ -1,8 +1,8 @@
 import type { UpdateInfo } from '../utils/gameHelpers';
 
 const PLAY_STORE_URL = 'https://play.google.com/store/apps/details?id=com.yuvina.app';
-const CURRENT_VERSION = '1.6';
-const CURRENT_VERSION_CODE = 41;
+const CURRENT_VERSION = '1.7';
+const CURRENT_VERSION_CODE = 42;
 
 function isNewerVersion(remote: string, current: string): boolean {
   const rParts = remote.split('.').map(n => parseInt(n, 10) || 0);

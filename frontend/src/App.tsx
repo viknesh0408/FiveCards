@@ -14,6 +14,7 @@ import type { UpdateInfo } from './utils/gameHelpers';
 import { isLowEndDevice } from './utils/gameHelpers';
 import { Haptics } from '@capacitor/haptics';
 import { App as CapacitorApp } from '@capacitor/app';
+import { GameIcon } from './components/GameIcon';
 
 const GameTable = lazy(() => import('./components/GameTable').then(m => ({ default: m.GameTable })));
 const RoundResultModal = lazy(() => import('./components/RoundResultModal').then(m => ({ default: m.RoundResultModal })));
@@ -47,6 +48,7 @@ export const App: React.FC = () => {
   }, []);
   
   const menuBackButtonHandlerRef = useRef<(() => boolean) | null>(null);
+  const tableBackButtonHandlerRef = useRef<(() => boolean) | null>(null);
   
   const {
     gameState,
@@ -98,6 +100,10 @@ export const App: React.FC = () => {
       } else if (isKicked) {
         setIsKicked(false);
       } else if (screen === 'table') {
+        if (tableBackButtonHandlerRef.current) {
+          const handled = tableBackButtonHandlerRef.current();
+          if (handled) return;
+        }
         setShowAppLeaveConfirm(true);
       } else if (screen === 'menu') {
         if (menuBackButtonHandlerRef.current) {
@@ -380,27 +386,32 @@ export const App: React.FC = () => {
     }
   }, []);
 
-  // Deep Link listener for native Capacitor App
+  // Deep Link listener for native Capacitor App (covers both warm appUrlOpen and cold launch getLaunchUrl)
   useEffect(() => {
     if (!(window as unknown as { Capacitor?: unknown }).Capacitor) return;
 
-    const setupUrlListener = async () => {
-      const listener = await CapacitorApp.addListener('appUrlOpen', (data: { url: string }) => {
-        console.log('[App] App opened with URL:', data.url);
-        try {
-          const parsedUrl = new URL(data.url);
-          const roomParam = parsedUrl.searchParams.get('room')?.trim().toUpperCase();
-          if (roomParam && roomParam.length >= 4) {
-            setPendingRoomCode(roomParam);
-          }
-        } catch (e) {
-          console.error('[App] Failed to parse launch URL', e);
+    const extractRoom = (url: string) => {
+      try {
+        const parsedUrl = new URL(url);
+        const roomParam = parsedUrl.searchParams.get('room')?.trim().toUpperCase();
+        if (roomParam && roomParam.length >= 4) {
+          setPendingRoomCode(roomParam);
         }
-      });
-      return listener;
+      } catch (e) {
+        console.error('[App] Failed to parse launch URL', e);
+      }
     };
 
-    const listenerPromise = setupUrlListener();
+    CapacitorApp.getLaunchUrl()
+      .then((res) => {
+        if (res?.url) extractRoom(res.url);
+      })
+      .catch(() => {});
+
+    const listenerPromise = CapacitorApp.addListener('appUrlOpen', (data: { url: string }) => {
+      console.log('[App] App opened with URL:', data.url);
+      extractRoom(data.url);
+    });
 
     return () => {
       listenerPromise.then(handle => handle.remove());
@@ -558,33 +569,18 @@ export const App: React.FC = () => {
     }
   }, [apiBase, playerId, connect, savePlayerName, handleNetworkError, showAppToast]);
 
-  // Handle URL deep link room join (Web & Native pending)
-  // This effect is placed AFTER handleJoinOnline declaration to avoid TS2448
+  // Capture URL ?room= on web menu mount so user can confirm before joining
   useEffect(() => {
-    if (storageInitialized && playerId && screen === 'menu' && navigator.onLine) {
-      if (pendingRoomCode) {
-        const roomCode = pendingRoomCode;
-        const stats = getLocalStats();
-        const name = stats.name || 'Player';
-        const t = setTimeout(() => {
-          setPendingRoomCode(null);
-          handleJoinOnline(roomCode, name);
-        }, 0);
-        return () => clearTimeout(t);
-      }
-
+    if (storageInitialized && playerId && screen === 'menu') {
       const params = new URLSearchParams(window.location.search);
       const roomParam = params.get('room')?.trim().toUpperCase();
       if (roomParam && roomParam.length >= 4) {
-        // Clear search parameter from URL to prevent rejoin on reload
         window.history.replaceState({}, document.title, window.location.pathname);
-        const stats = getLocalStats();
-        const name = stats.name || 'Player';
-        const t = setTimeout(() => handleJoinOnline(roomParam, name), 0);
+        const t = setTimeout(() => setPendingRoomCode(roomParam), 0);
         return () => clearTimeout(t);
       }
     }
-  }, [storageInitialized, playerId, screen, pendingRoomCode, handleJoinOnline]);
+  }, [storageInitialized, playerId, screen]);
 
   const handleSpectateOnline = async (gameId: string, name: string) => {
     if (!navigator.onLine) {
@@ -654,7 +650,10 @@ export const App: React.FC = () => {
             boxShadow: '0 0 15px var(--color-red-glow)'
           }}
         >
-          ⚠️ {error}
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', justifyContent: 'center' }}>
+            <GameIcon name="warning" size={16} color="#fca5a5" />
+            <span>{error}</span>
+          </span>
         </div>
       )}
 
@@ -761,6 +760,9 @@ export const App: React.FC = () => {
               chatMessages={chatMessages}
               onSendChatMessage={sendChatMessage}
               isOffline={isOffline}
+              onRegisterBackButton={(handler) => {
+                tableBackButtonHandlerRef.current = handler;
+              }}
             />
             </div>
 
@@ -820,8 +822,41 @@ export const App: React.FC = () => {
       {/* Native-style Toast Banner */}
       {appToast && (
         <div className="app-native-toast" role="status" aria-live="polite">
-          <span>⚠️</span>
+          <GameIcon name="warning" size={16} color="var(--color-gold)" />
           <span>{appToast}</span>
+        </div>
+      )}
+
+      {/* Deep-Link Room Invite Confirmation Modal */}
+      {pendingRoomCode && screen === 'menu' && (
+        <div className="modal-overlay" onClick={() => setPendingRoomCode(null)}>
+          <div className="modal-content glass-panel app-sheet-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: '330px', textAlign: 'center', padding: '24px' }}>
+            <h2 style={{ marginBottom: '12px', fontSize: '1.35rem' }}>Join Room?</h2>
+            <p style={{ marginBottom: '22px', color: 'var(--color-text-muted)', fontSize: '0.95rem' }}>
+              You were invited to room <strong style={{ color: 'var(--color-cyan)' }}>{pendingRoomCode}</strong>. Join this multiplayer match?
+            </p>
+            <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
+              <button
+                className="btn-secondary"
+                onClick={() => setPendingRoomCode(null)}
+                style={{ flex: 1, padding: '12px 16px', fontSize: '0.95rem' }}
+              >
+                Cancel
+              </button>
+              <button
+                className="btn-primary"
+                onClick={() => {
+                  const code = pendingRoomCode;
+                  setPendingRoomCode(null);
+                  const stats = getLocalStats();
+                  handleJoinOnline(code, stats.name || 'Player');
+                }}
+                style={{ flex: 1, padding: '12px 16px', fontSize: '0.95rem' }}
+              >
+                Join
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

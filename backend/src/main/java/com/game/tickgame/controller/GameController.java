@@ -55,10 +55,11 @@ public class GameController {
                 }
             }
 
-            Player player = gameEngine.addPlayer(gameId, playerId, name, false, null, avatar, avatarPic);
-            gamePersistenceService.saveGame(game);
-            
-            return ResponseEntity.ok(SanitizedGame.fromGame(game, playerId));
+            synchronized (game) {
+                Player player = gameEngine.addPlayer(gameId, playerId, name, false, null, avatar, avatarPic);
+                gamePersistenceService.saveGame(game);
+                return ResponseEntity.ok(SanitizedGame.fromGame(game, playerId));
+            }
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }
@@ -78,10 +79,11 @@ public class GameController {
                 }
             }
 
-            Spectator spectator = gameEngine.addSpectator(gameId, playerId, name);
-            gamePersistenceService.saveGame(game);
-            
-            return ResponseEntity.ok(SanitizedGame.fromGame(game, playerId, true));
+            synchronized (game) {
+                gameEngine.addSpectator(gameId, playerId, name);
+                gamePersistenceService.saveGame(game);
+                return ResponseEntity.ok(SanitizedGame.fromGame(game, playerId, true));
+            }
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }
@@ -102,11 +104,12 @@ public class GameController {
                 }
             }
 
-            String aiId = "AI_" + UUID.randomUUID().toString().substring(0, 6);
-            gameEngine.addPlayer(gameId, aiId, name, true, aiLevel, "none", "none");
-            gamePersistenceService.saveGame(game);
-            
-            return ResponseEntity.ok(SanitizedGame.fromGame(game, null));
+            synchronized (game) {
+                String aiId = "AI_" + UUID.randomUUID().toString().substring(0, 6);
+                gameEngine.addPlayer(gameId, aiId, name, true, aiLevel, "none", "none");
+                gamePersistenceService.saveGame(game);
+                return ResponseEntity.ok(SanitizedGame.fromGame(game, null));
+            }
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }
@@ -124,8 +127,10 @@ public class GameController {
                 return ResponseEntity.status(404).body(Map.of("error", "Game not found"));
             }
         }
-        
-        return ResponseEntity.ok(SanitizedGame.fromGame(game, playerId));
+
+        synchronized (game) {
+            return ResponseEntity.ok(SanitizedGame.fromGame(game, playerId));
+        }
     }
 
     @PostMapping("/{gameId}/start")
@@ -139,9 +144,11 @@ public class GameController {
                 }
             }
 
-            gameEngine.startNewGame(gameId);
-            gamePersistenceService.saveGame(game);
-            return ResponseEntity.ok(SanitizedGame.fromGame(game, null));
+            synchronized (game) {
+                gameEngine.startNewGame(gameId);
+                gamePersistenceService.saveGame(game);
+                return ResponseEntity.ok(SanitizedGame.fromGame(game, null));
+            }
         } catch (Exception e) {
             return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
         }

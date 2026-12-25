@@ -2,6 +2,7 @@ import React from 'react';
 import type { SanitizedGame } from '../hooks/useWebSocket';
 import { AvatarImage } from './AvatarImage';
 import { getAvatarPic } from '../utils/gameHelpers';
+import { GameIcon } from './GameIcon';
 
 interface ScoreboardProps {
   gameState: SanitizedGame;
@@ -49,7 +50,7 @@ export const Scoreboard = React.memo<ScoreboardProps>(({ gameState, currentPlaye
                   <AvatarImage picId={getAvatarPic(p, currentPlayerId)} name={p.name} />
                 </div>
                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', color: isSelf ? '#ffffff' : 'rgba(255,255,255,0.8)', display: 'inline-flex', alignItems: 'center', gap: '4px', minWidth: 0 }}>
-                  {isLeader && <span style={{ marginRight: '2px', filter: 'drop-shadow(0 0 4px var(--color-gold-glow))' }}>👑</span>}
+                  {isLeader && <span style={{ marginRight: '2px', display: 'inline-flex', filter: 'drop-shadow(0 0 4px var(--color-gold-glow))' }}><GameIcon name="crown" size={14} color="var(--color-gold)" /></span>}
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.name}</span>
                   {isSelf && <span style={{ fontSize: '0.75rem', color: 'var(--color-cyan)', flexShrink: 0 }}>(You)</span>}
                 </span>

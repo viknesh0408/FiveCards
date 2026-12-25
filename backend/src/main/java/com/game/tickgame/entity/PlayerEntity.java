@@ -19,6 +19,9 @@ public class PlayerEntity {
     @Column(name = "id")
     private String id;
 
+    @Column(name = "player_id")
+    private String playerId;
+
     @Column(name = "game_id")
     private String gameId;
 

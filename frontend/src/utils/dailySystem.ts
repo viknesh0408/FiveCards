@@ -20,15 +20,20 @@ export interface DailyReward {
   day: number;
   icon: string;
   label: string;
+  shortLabel?: string;
   description: string;
   type: RewardType;
   coinValue: number;
   itemId?: string;
+  convertedToCoins?: boolean;
+  unlockType?: 'cardBack' | 'avatarPic';
+  unlockItemId?: string;
 }
 
 export interface DailyState {
   streakDay: number;              // Current streak day (1–7, wraps after 7)
   lastLoginDate: string;          // 'YYYY-MM-DD'
+  lastClaimedDate?: string;       // 'YYYY-MM-DD'
   todayRewardClaimed: boolean;
   missions: DailyMission[];
   missionsDate: string;           // Date missions were generated for
@@ -41,6 +46,7 @@ export interface DailyState {
   selectedAvatar: string;
   unlockedTableFelts?: string[];
   selectedTableFelt?: string;
+  avatarMigrationV1Done?: boolean;
 }
 
 // ─── Reward Schedule ───────────────────────────────────────────────────────
@@ -48,57 +54,66 @@ export interface DailyState {
 export const DAILY_REWARDS: DailyReward[] = [
   {
     day: 1,
-    icon: '🪙',
+    icon: 'coin',
     label: '100 Coins',
+    shortLabel: '100',
     description: 'A small start to your daily streak',
     type: 'coins',
     coinValue: 100,
   },
   {
     day: 2,
-    icon: '🪙',
+    icon: 'coin',
     label: '150 Coins',
+    shortLabel: '150',
     description: 'Bonus login coins pack!',
     type: 'coins',
     coinValue: 150,
   },
   {
     day: 3,
-    icon: '🃏',
-    label: 'Card Back',
+    icon: 'cards',
+    label: 'Holographic Card Back',
+    shortLabel: 'Card Back',
     description: 'Exclusive holographic card back theme',
     type: 'cardBack',
     coinValue: 75,
+    itemId: 'holographic',
   },
   {
     day: 4,
-    icon: '🪙',
+    icon: 'coin',
     label: '200 Coins',
+    shortLabel: '200',
     description: 'Mid-week bonus reward',
     type: 'coins',
     coinValue: 200,
   },
   {
     day: 5,
-    icon: '🐲',
-    label: 'Dragon Avatar',
-    description: 'Unlocks the legendary Dragon profile avatar!',
+    icon: 'user',
+    label: 'Fox Avatar',
+    shortLabel: 'Fox',
+    description: 'Unlocks the rare Fox profile avatar!',
     type: 'avatarPic',
     coinValue: 150,
+    itemId: 'fox',
   },
   {
     day: 6,
-    icon: '🪙',
+    icon: 'coin',
     label: '300 Coins',
+    shortLabel: '300',
     description: "Almost there — big reward tomorrow!",
     type: 'coins',
     coinValue: 300,
   },
   {
     day: 7,
-    icon: '👽',
+    icon: 'gift',
     label: 'Premium Pack',
-    description: 'Alien avatar + Golden card back + 500 coins!',
+    shortLabel: 'Gold Pack',
+    description: 'Golden Card Back + 500 coins!',
     type: 'premium',
     coinValue: 500,
   },
@@ -117,56 +132,56 @@ interface MissionTemplate {
 const MISSION_TEMPLATES: MissionTemplate[] = [
   {
     type: 'gamesPlayed',
-    icon: '🎮',
+    icon: 'gamepad',
     goals: [2, 3, 4, 5],
     labelFn: (n) => `Play ${n} Games`,
     descFn: (n) => `Complete ${n} full games today`,
   },
   {
     type: 'wins',
-    icon: '🏆',
+    icon: 'trophy',
     goals: [1, 2, 3],
     labelFn: (n) => `Win ${n} Game${n > 1 ? 's' : ''}`,
     descFn: (n) => `Finish in 1st place ${n} time${n > 1 ? 's' : ''} today`,
   },
   {
     type: 'correctTicks',
-    icon: '🔔',
+    icon: 'bell',
     goals: [1, 2, 3],
     labelFn: (n) => `${n} Correct Tick${n > 1 ? 's' : ''}`,
     descFn: (n) => `Make ${n} correct Tick declaration${n > 1 ? 's' : ''}`,
   },
   {
     type: 'top2Finishes',
-    icon: '🥈',
+    icon: 'medal-silver',
     goals: [1, 2, 3],
     labelFn: (n) => `Top 2 Finish ×${n}`,
     descFn: (n) => `Finish in top 2 players ${n} time${n > 1 ? 's' : ''}`,
   },
   {
     type: 'lowScoreWin',
-    icon: '⭐',
+    icon: 'sparkles',
     goals: [5, 10, 15],
     labelFn: () => 'Low-Score Victory',
     descFn: (n) => `Win a game with total score ≤ ${n} pts`,
   },
   {
     type: 'gamesPlayed',
-    icon: '🎯',
+    icon: 'target',
     goals: [3, 5, 7],
     labelFn: (n) => `Marathon: ${n} Games`,
     descFn: (n) => `Play ${n} games in a single day`,
   },
   {
     type: 'wins',
-    icon: '🔥',
+    icon: 'flame',
     goals: [2, 3],
     labelFn: (n) => `Hot Streak: Win ${n}`,
     descFn: (n) => `Win ${n} games today`,
   },
   {
     type: 'top2Finishes',
-    icon: '🎖️',
+    icon: 'medal-bronze',
     goals: [2, 3],
     labelFn: (n) => `Podium Finishes ×${n}`,
     descFn: (n) => `Land in top 2 position ${n} times`,
@@ -283,10 +298,18 @@ function loadState(): DailyState {
       if (!state.unlockedAvatarPics || state.unlockedAvatarPics.length === 0) {
         state.unlockedAvatarPics = ['none', 'cat'];
       }
-      // Migration: lock old default profile pictures
-      if (state.unlockedAvatarPics && state.unlockedAvatarPics.length === 7 && state.unlockedAvatarPics.includes('fox') && state.unlockedAvatarPics.includes('unicorn')) {
+      // One-time migration: lock legacy pre-reward cartoon defaults without wiping earned Week 5 avatars
+      if (
+        !state.avatarMigrationV1Done &&
+        state.unlockedAvatarPics &&
+        state.unlockedAvatarPics.length === 7 &&
+        state.unlockedAvatarPics.includes('fox') &&
+        state.unlockedAvatarPics.includes('unicorn') &&
+        state.streakDay < 33
+      ) {
         state.unlockedAvatarPics = ['none', 'cat'];
       }
+      state.avatarMigrationV1Done = true;
       if (!state.unlockedTableFelts || state.unlockedTableFelts.length === 0) {
         state.unlockedTableFelts = ['emerald_green'];
       }
@@ -321,6 +344,12 @@ function saveState(state: DailyState): void {
 export function initDailyState(): DailyState {
   const state = loadState();
   const today = getTodayStr();
+  let dirty = false;
+
+  if (state.streakDay < 1) {
+    state.streakDay = 1;
+    dirty = true;
+  }
 
   if (state.lastLoginDate !== today) {
     const yesterday = getYesterdayStr();
@@ -328,24 +357,44 @@ export function initDailyState(): DailyState {
       // First ever login
       state.streakDay = 1;
     } else if (state.lastLoginDate === yesterday) {
-      // Consecutive day — increment streak indefinitely to allow multiple cycles
-      state.streakDay = state.streakDay + 1;
+      // Only advance to next day if yesterday's reward was claimed; otherwise let player claim missed day
+      if (state.todayRewardClaimed || state.lastClaimedDate === yesterday) {
+        state.streakDay = Math.max(1, state.streakDay) + 1;
+      } else {
+        state.streakDay = Math.max(1, state.streakDay);
+      }
     } else {
-      // Streak broken — reset to Day 1
+      // Streak broken (gap >= 2 days) — reset to Day 1
       state.streakDay = 1;
     }
     state.lastLoginDate = today;
-    state.todayRewardClaimed = false;
+    state.todayRewardClaimed = state.lastClaimedDate === today;
+    dirty = true;
   }
 
   // Regenerate missions for a new day
-  if (state.missionsDate !== today) {
+  if (state.missionsDate !== today || state.missions.length === 0) {
     state.missions = generateMissions(today);
     state.missionsDate = today;
+    dirty = true;
   }
 
-  saveState(state);
+  if (dirty) {
+    saveState(state);
+  }
   return state;
+}
+
+/** Human-readable countdown until next local midnight reset (e.g., "9h 42m"). */
+export function getTimeUntilMidnightText(): string {
+  const now = new Date();
+  const nextMidnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0);
+  const diffMs = Math.max(0, nextMidnight.getTime() - now.getTime());
+  const totalMinutes = Math.floor(diffMs / 60000);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours > 0) return `${hours}h ${minutes}m`;
+  return `${Math.max(1, minutes)}m`;
 }
 
 /** Read current daily state without updating streak. */
@@ -355,49 +404,50 @@ export function getDailyState(): DailyState {
 
 /** Get the list of rewards for the cycle the player is on. Dynamic compensation if already owned. */
 export function getDailyRewardsForState(state: DailyState): DailyReward[] {
-  const cycleNum = Math.floor((state.streakDay - 1) / 7) + 1;
+  const safeStreakDay = Math.max(1, state.streakDay || 1);
+  const cycleNum = Math.floor((safeStreakDay - 1) / 7) + 1;
   const activeCycle = ((cycleNum - 1) % 7) + 1;
 
   // Let's determine the profile picture to unlock on Day 5 based on activeCycle
   let day5PicId = 'fox';
   let day5PicName = 'Fox Avatar';
-  let day5PicIcon = '🦊';
+  let day5PicIcon = 'user';
   let day5PicDesc = 'Unlocks the rare Fox profile picture!';
 
   if (activeCycle === 1) {
     day5PicId = 'fox';
     day5PicName = 'Fox Avatar';
-    day5PicIcon = '🦊';
+    day5PicIcon = 'user';
     day5PicDesc = 'Unlocks the rare Fox profile picture!';
   } else if (activeCycle === 2) {
     day5PicId = 'monkey';
     day5PicName = 'Monkey Avatar';
-    day5PicIcon = '🐒';
+    day5PicIcon = 'user';
     day5PicDesc = 'Unlocks the mischievous Monkey profile picture!';
   } else if (activeCycle === 3) {
     day5PicId = 'panda';
     day5PicName = 'Panda Avatar';
-    day5PicIcon = '🐼';
+    day5PicIcon = 'user';
     day5PicDesc = 'Unlocks the cute Panda profile picture!';
   } else if (activeCycle === 4) {
     day5PicId = 'robot';
     day5PicName = 'Robot Avatar';
-    day5PicIcon = '🤖';
+    day5PicIcon = 'bot';
     day5PicDesc = 'Unlocks the cybernetic Robot profile picture!';
   } else if (activeCycle === 5) {
     day5PicId = 'unicorn';
     day5PicName = 'Unicorn Avatar';
-    day5PicIcon = '🦄';
+    day5PicIcon = 'sparkles';
     day5PicDesc = 'Unlocks the magical Unicorn profile picture!';
   } else if (activeCycle === 6) {
     day5PicId = 'dragon';
     day5PicName = 'Dragon Avatar';
-    day5PicIcon = '🐲';
+    day5PicIcon = 'flame';
     day5PicDesc = 'Unlocks the legendary Dragon profile picture!';
   } else if (activeCycle === 7) {
     day5PicId = 'alien';
     day5PicName = 'Alien Avatar';
-    day5PicIcon = '👽';
+    day5PicIcon = 'galaxy';
     day5PicDesc = 'Unlocks the cosmic Alien profile picture!';
   }
 
@@ -407,7 +457,7 @@ export function getDailyRewardsForState(state: DailyState): DailyReward[] {
   // Day 3 Card Back
   let day3BackId = 'holographic';
   let day3BackName = 'Holographic Card Back';
-  let day3BackIcon = '🃏';
+  let day3BackIcon = 'cards';
   let day3BackDesc = 'Exclusive holographic card back theme';
   let day3Coins = 75;
 
@@ -417,96 +467,106 @@ export function getDailyRewardsForState(state: DailyState): DailyReward[] {
   } else if (activeCycle === 2) {
     day3BackId = 'emerald';
     day3BackName = 'Emerald Card Back';
-    day3BackIcon = '🌲';
+    day3BackIcon = 'clover';
     day3BackDesc = 'Elegant emerald marble card back theme';
     day3Coins = 125;
   } else if (activeCycle === 3) {
     day3BackId = 'amethyst';
     day3BackName = 'Amethyst Card Back';
-    day3BackIcon = '🔮';
+    day3BackIcon = 'diamond';
     day3BackDesc = 'Deep purple crystalline card back theme';
     day3Coins = 175;
   } else if (activeCycle === 4) {
     day3BackId = 'ruby';
     day3BackName = 'Ruby Card Back';
-    day3BackIcon = '❤️';
+    day3BackIcon = 'diamond';
     day3BackDesc = 'Crimson red metallic card back theme';
     day3Coins = 225;
   } else if (activeCycle === 5) {
     day3BackId = 'sapphire';
     day3BackName = 'Sapphire Card Back';
-    day3BackIcon = '🌊';
+    day3BackIcon = 'globe';
     day3BackDesc = 'Royal blue waves card back theme';
     day3Coins = 275;
   } else if (activeCycle === 6) {
     day3BackId = 'steampunk';
     day3BackName = 'Steampunk Card Back';
-    day3BackIcon = '🔧';
+    day3BackIcon = 'settings';
     day3BackDesc = 'Ornate bronze gears card back theme';
     day3Coins = 325;
   } else if (activeCycle === 7) {
     day3BackId = 'prism';
     day3BackName = 'Prism Card Back';
-    day3BackIcon = '💎';
+    day3BackIcon = 'diamond';
     day3BackDesc = 'Prismatic color shifting card back theme';
     day3Coins = 375;
   }
 
-  // Day 7 Premium Packs
+  // Day 7 Premium Packs (all 7 cycles unlock a distinct card back)
   let day7Label = 'Premium Pack';
   let day7Desc = 'Golden Card Back + 500 coins!';
-  let day7Icon = '🎁';
+  let day7Icon = 'gift';
   let day7Coins = 500;
+  let day7CardBackId = 'gold';
 
   if (activeCycle === 1) {
     day7Label = 'Premium Pack';
     day7Desc = 'Golden Card Back + 500 coins!';
+    day7CardBackId = 'gold';
   } else if (activeCycle === 2) {
     day7Label = 'Mega Pack';
     day7Desc = 'Obsidian Card Back + 1000 coins!';
-    day7Icon = '🔮';
+    day7Icon = 'diamond';
     day7Coins = 1000;
+    day7CardBackId = 'obsidian';
   } else if (activeCycle === 3) {
-    day7Label = 'Royal Pack';
-    day7Desc = 'Royal Bonus + 1500 coins!';
-    day7Icon = '👑';
+    day7Label = 'Matrix Pack';
+    day7Desc = 'Matrix Code Card Back + 1500 coins!';
+    day7Icon = 'crown';
     day7Coins = 1500;
+    day7CardBackId = 'matrix';
   } else if (activeCycle === 4) {
     day7Label = 'Cyber Pack';
     day7Desc = 'Cyberpunk Card Back + 2000 coins!';
-    day7Icon = '💻';
+    day7Icon = 'bot';
     day7Coins = 2000;
+    day7CardBackId = 'cyberpunk';
   } else if (activeCycle === 5) {
     day7Label = 'Lava Pack';
     day7Desc = 'Volcanic Lava Card Back + 2500 coins!';
-    day7Icon = '🌋';
+    day7Icon = 'flame';
     day7Coins = 2500;
+    day7CardBackId = 'lava';
   } else if (activeCycle === 6) {
     day7Label = 'Cosmic Pack';
     day7Desc = 'Cosmic Nebula Card Back + 3000 coins!';
-    day7Icon = '🌌';
+    day7Icon = 'galaxy';
     day7Coins = 3000;
+    day7CardBackId = 'cosmic';
   } else if (activeCycle === 7) {
     day7Label = 'Dragon Emperor Pack';
     day7Desc = 'Dragon Scale Card Back + 5000 coins!';
-    day7Icon = '👑';
+    day7Icon = 'crown';
     day7Coins = 5000;
+    day7CardBackId = 'dragon_scale';
   }
 
   // Generate the 7 rewards for this week
   const baseRewards: DailyReward[] = [
     {
       day: 1,
-      icon: '🪙',
+      icon: 'coin',
       label: `${50 + activeCycle * 50} Coins`,
+      shortLabel: `${50 + activeCycle * 50}`,
       description: `A start to your week ${activeCycle} daily streak`,
       type: 'coins',
       coinValue: 50 + activeCycle * 50,
     },
     {
       day: 2,
-      icon: '🪙',
+      icon: 'coin',
       label: `${day2Coins} Coins`,
+      shortLabel: `${day2Coins}`,
       description: `Streak day 2 login bonus!`,
       type: 'coins',
       coinValue: day2Coins,
@@ -515,15 +575,19 @@ export function getDailyRewardsForState(state: DailyState): DailyReward[] {
       day: 3,
       icon: day3BackIcon,
       label: day3BackName,
+      shortLabel: 'Card Back',
       description: day3BackDesc,
       type: 'cardBack',
       coinValue: day3Coins,
       itemId: day3BackId,
+      unlockType: 'cardBack',
+      unlockItemId: day3BackId,
     },
     {
       day: 4,
-      icon: '🪙',
+      icon: 'coin',
       label: '200 Coins',
+      shortLabel: '200',
       description: 'Mid-week bonus reward',
       type: 'coins',
       coinValue: 200,
@@ -532,15 +596,19 @@ export function getDailyRewardsForState(state: DailyState): DailyReward[] {
       day: 5,
       icon: day5PicIcon,
       label: day5PicName,
+      shortLabel: day5PicName.split(' ')[0],
       description: day5PicDesc,
       type: 'avatarPic',
       coinValue: 100 + activeCycle * 50,
       itemId: day5PicId,
+      unlockType: 'avatarPic',
+      unlockItemId: day5PicId,
     },
     {
       day: 6,
-      icon: '🪙',
+      icon: 'coin',
       label: '300 Coins',
+      shortLabel: '300',
       description: 'Almost there — big reward tomorrow!',
       type: 'coins',
       coinValue: 300,
@@ -549,9 +617,13 @@ export function getDailyRewardsForState(state: DailyState): DailyReward[] {
       day: 7,
       icon: day7Icon,
       label: day7Label,
+      shortLabel: 'Big Pack',
       description: day7Desc,
       type: 'premium',
       coinValue: day7Coins,
+      itemId: day7CardBackId,
+      unlockType: 'cardBack',
+      unlockItemId: day7CardBackId,
     },
   ];
 
@@ -560,51 +632,25 @@ export function getDailyRewardsForState(state: DailyState): DailyReward[] {
     let fallbackCoins = 0;
     let fallbackLabel = '';
 
-    if (reward.itemId) {
+    if (reward.type === 'premium') {
+      if (state.unlockedCardBacks.includes(day7CardBackId)) {
+        owned = true;
+        fallbackCoins = 1500;
+        fallbackLabel = `${fallbackCoins} Bonus Coins`;
+      }
+    } else if (reward.itemId) {
       if (reward.type === 'avatar' && state.unlockedAvatars.includes(reward.itemId)) {
         owned = true;
         fallbackCoins = 500;
-        fallbackLabel = `${fallbackCoins} Coins`;
+        fallbackLabel = `${fallbackCoins} Bonus Coins`;
       } else if (reward.type === 'cardBack' && state.unlockedCardBacks.includes(reward.itemId)) {
         owned = true;
         fallbackCoins = 750;
-        fallbackLabel = `${fallbackCoins} Coins`;
+        fallbackLabel = `${fallbackCoins} Bonus Coins`;
       } else if (reward.type === 'avatarPic' && state.unlockedAvatarPics.includes(reward.itemId)) {
         owned = true;
         fallbackCoins = 500;
-        fallbackLabel = `${fallbackCoins} Coins`;
-      }
-    } else if (reward.type === 'premium') {
-      let isCardBackUnlocked = false;
-      let isAvatarUnlocked = false;
-
-      if (activeCycle === 1) {
-        isCardBackUnlocked = state.unlockedCardBacks.includes('gold');
-        isAvatarUnlocked = true;
-      } else if (activeCycle === 2) {
-        isCardBackUnlocked = state.unlockedCardBacks.includes('obsidian');
-        isAvatarUnlocked = true;
-      } else if (activeCycle === 3) {
-        isCardBackUnlocked = true;
-        isAvatarUnlocked = true;
-      } else if (activeCycle === 4) {
-        isCardBackUnlocked = state.unlockedCardBacks.includes('cyberpunk');
-        isAvatarUnlocked = true;
-      } else if (activeCycle === 5) {
-        isCardBackUnlocked = state.unlockedCardBacks.includes('lava');
-        isAvatarUnlocked = true;
-      } else if (activeCycle === 6) {
-        isCardBackUnlocked = state.unlockedCardBacks.includes('cosmic');
-        isAvatarUnlocked = true;
-      } else if (activeCycle === 7) {
-        isCardBackUnlocked = state.unlockedCardBacks.includes('dragon_scale');
-        isAvatarUnlocked = true;
-      }
-
-      if (isCardBackUnlocked && isAvatarUnlocked) {
-        owned = true;
-        fallbackCoins = 1500;
-        fallbackLabel = `${fallbackCoins} Coins`;
+        fallbackLabel = `${fallbackCoins} Bonus Coins`;
       }
     }
 
@@ -612,9 +658,13 @@ export function getDailyRewardsForState(state: DailyState): DailyReward[] {
       return {
         ...reward,
         label: `${fallbackLabel} (Owned)`,
+        shortLabel: `${reward.coinValue + fallbackCoins}`,
         description: `You already own the ${reward.label}! Converted to bonus coins.`,
-        icon: '🪙',
+        icon: 'coin',
         coinValue: reward.coinValue + fallbackCoins,
+        convertedToCoins: true,
+        unlockType: undefined,
+        unlockItemId: undefined,
       };
     }
 
@@ -624,25 +674,25 @@ export function getDailyRewardsForState(state: DailyState): DailyReward[] {
 
 /** Claim today's login reward. Returns updated state. */
 export function claimDailyReward(): DailyState {
-  let state = loadState();
+  let state = initDailyState();
   if (state.todayRewardClaimed) return state;
 
-  const cycleNum = Math.floor((state.streakDay - 1) / 7) + 1;
+  const today = getTodayStr();
+  const safeStreakDay = Math.max(1, state.streakDay || 1);
   const cycleRewards = getDailyRewardsForState(state);
-  const rewardIdx = (state.streakDay - 1) % cycleRewards.length;
+  const rewardIdx = (safeStreakDay - 1) % cycleRewards.length;
   const reward = cycleRewards[rewardIdx];
 
   const nextUnlockedCardBacks = [...state.unlockedCardBacks];
   const nextUnlockedAvatars = [...state.unlockedAvatars];
   const nextUnlockedAvatarPics = [...(state.unlockedAvatarPics || ['none', 'cat'])];
 
-  // Only unlock if they are not already owned (which would mean it was converted to coins)
-  if (!reward.label.includes('(Owned)')) {
+  if (!reward.convertedToCoins) {
     if (reward.type === 'avatar' && reward.itemId) {
       if (!nextUnlockedAvatars.includes(reward.itemId)) {
         nextUnlockedAvatars.push(reward.itemId);
       }
-    } else if (reward.type === 'cardBack' && reward.itemId) {
+    } else if ((reward.type === 'cardBack' || reward.type === 'premium') && reward.itemId) {
       if (!nextUnlockedCardBacks.includes(reward.itemId)) {
         nextUnlockedCardBacks.push(reward.itemId);
       }
@@ -650,28 +700,14 @@ export function claimDailyReward(): DailyState {
       if (!nextUnlockedAvatarPics.includes(reward.itemId)) {
         nextUnlockedAvatarPics.push(reward.itemId);
       }
-    } else if (reward.type === 'premium') {
-      const activeCycle = ((cycleNum - 1) % 7) + 1;
-      if (activeCycle === 1) {
-        if (!nextUnlockedCardBacks.includes('gold')) nextUnlockedCardBacks.push('gold');
-      } else if (activeCycle === 2) {
-        if (!nextUnlockedCardBacks.includes('obsidian')) nextUnlockedCardBacks.push('obsidian');
-      } else if (activeCycle === 3) {
-        // No frame to unlock
-      } else if (activeCycle === 4) {
-        if (!nextUnlockedCardBacks.includes('cyberpunk')) nextUnlockedCardBacks.push('cyberpunk');
-      } else if (activeCycle === 5) {
-        if (!nextUnlockedCardBacks.includes('lava')) nextUnlockedCardBacks.push('lava');
-      } else if (activeCycle === 6) {
-        if (!nextUnlockedCardBacks.includes('cosmic')) nextUnlockedCardBacks.push('cosmic');
-      } else if (activeCycle === 7) {
-        if (!nextUnlockedCardBacks.includes('dragon_scale')) nextUnlockedCardBacks.push('dragon_scale');
-      }
     }
   }
 
   state = {
     ...state,
+    streakDay: safeStreakDay,
+    lastLoginDate: today,
+    lastClaimedDate: today,
     todayRewardClaimed: true,
     coins: state.coins + reward.coinValue,
     unlockedCardBacks: nextUnlockedCardBacks,
@@ -712,12 +748,13 @@ export function recordGameResult(
   },
   gameId?: string
 ): void {
-  let state = loadState();
+  // Ensure daily rollover & today's missions exist even if user never opened DailyPanel today
+  let state = initDailyState();
   const today = getTodayStr();
 
   // Guard: don't process the same game twice for daily missions
   if (gameId && state.lastProcessedGameId === gameId) return;
-  if (state.missionsDate !== today) return; // safety guard for stale state
+  if (state.missionsDate !== today) return;
 
   state = {
     ...state,
@@ -765,8 +802,9 @@ export function hasUnclaimedDaily(): boolean {
 
 /** Get the DailyReward definition for the given streak day. */
 export function getDailyRewardForDay(streakDay: number, state: DailyState): DailyReward {
+  const safeStreakDay = Math.max(1, streakDay || 1);
   const cycleRewards = getDailyRewardsForState(state);
-  const idx = Math.max(0, (streakDay - 1) % cycleRewards.length);
+  const idx = (safeStreakDay - 1) % cycleRewards.length;
   return cycleRewards[idx];
 }
 

@@ -9,4 +9,5 @@ import java.util.List;
 @Repository
 public interface PlayerRepository extends JpaRepository<PlayerEntity, String> {
     List<PlayerEntity> findByGameId(String gameId);
+    void deleteByGameId(String gameId);
 }

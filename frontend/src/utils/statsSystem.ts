@@ -1,5 +1,5 @@
 import { savePersistentItem } from './persistentStorage';
-import { pushStats } from '../services/statsSync';
+import { pushStats, deleteRemoteStats } from '../services/statsSync';
 import { idbDelete } from './idbStore';
 
 export interface MatchHistoryEntry {
@@ -266,11 +266,17 @@ export const saveMatchToHistory = (entry: Omit<MatchHistoryEntry, 'date'>) => {
 
 export const resetLocalStats = () => {
   if (typeof window === 'undefined') return;
+  const playerId = localStorage.getItem('tickPlayerId');
   const name = localStorage.getItem('tickPlayerName') || 'Player';
   const empty = createEmptyStats(name);
   saveLocalStats(empty);
   localStorage.removeItem('tickMatchHistory');
-  idbDelete('tickMatchHistory');
+  localStorage.removeItem('processedGameId');
+  localStorage.removeItem('lastGameStats');
+  idbDelete('tickMatchHistory').catch(() => {});
+  if (playerId) {
+    deleteRemoteStats(playerId).catch(() => {});
+  }
   
   // Clean up legacy keys too
   localStorage.removeItem('playerGamesPlayed');

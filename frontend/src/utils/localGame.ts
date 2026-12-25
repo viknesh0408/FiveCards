@@ -284,9 +284,16 @@ export const drawCard = (game: LocalGame, playerId: string, fromDiscard: boolean
     drawnCard = round.discardPile.splice(drawableIndex, 1)[0];
   } else {
     if (round.drawPile.length === 0) {
-      round.endCondition = 'DECK_EXHAUSTED';
-      endRound(game, round);
-      return null;
+      if (round.discardPile.length > 1) {
+        const topDiscard = round.discardPile[round.discardPile.length - 1];
+        const recycled = round.discardPile.slice(0, -1).map(c => ({ ...c }));
+        round.discardPile = [topDiscard];
+        round.drawPile = shuffle(recycled);
+      } else {
+        round.endCondition = 'DECK_EXHAUSTED';
+        endRound(game, round);
+        return null;
+      }
     }
     drawnCard = round.drawPile.shift()!;
   }
@@ -358,10 +365,16 @@ export const discardMultipleCards = (game: LocalGame, playerId: string, cardsToD
     throw new Error('Already discarded this turn.');
   }
 
+  const allJokers = cardsToDiscard.every(c => c.joker);
   const targetRank = cardsToDiscard[0].rank;
-  for (const c of cardsToDiscard) {
-    if (c.rank !== targetRank) {
+  if (!allJokers) {
+    if (!targetRank) {
       throw new Error('All discarded cards must share the same rank.');
+    }
+    for (const c of cardsToDiscard) {
+      if (c.rank !== targetRank) {
+        throw new Error('All discarded cards must share the same rank.');
+      }
     }
   }
 
@@ -385,7 +398,10 @@ export const discardMultipleCards = (game: LocalGame, playerId: string, cardsToD
   round.hasDiscardedThisTurn = true;
   round.cardsDiscardedThisTurn = resolvedCards.length;
 
-  if (previousTopCard && (previousTopCard.rank === targetRank || (previousTopCard.joker && cardsToDiscard[0].joker))) {
+  if (
+    previousTopCard &&
+    ((allJokers && previousTopCard.joker) || (!allJokers && !previousTopCard.joker && previousTopCard.rank === targetRank))
+  ) {
     round.needsToDraw = false;
   } else {
     round.needsToDraw = true;
@@ -588,7 +604,7 @@ export const botShouldDeclareTick = (aiPlayer: LocalPlayer, game: LocalGame): bo
 
   const level: AiLevel = aiPlayer.aiLevel || 'MEDIUM';
   const myHandValue = getHandValue(aiPlayer);
-  let maxHandValueToTick = level === 'HARD' ? 7 : level === 'EASY' ? 12 : 10;
+  let maxHandValueToTick = level === 'HARD' ? 7 : level === 'EASY' ? 11 : 9;
 
   for (const p of game.players) {
     if (p.id !== aiPlayer.id && p.hand) {
@@ -603,10 +619,7 @@ export const botShouldDeclareTick = (aiPlayer: LocalPlayer, game: LocalGame): bo
     }
   }
 
-  if (level === 'EASY' && myHandValue <= maxHandValueToTick + 4 && Math.random() < 0.3) {
-    return true;
-  }
-  if (level === 'MEDIUM' && myHandValue <= maxHandValueToTick + 2 && Math.random() < 0.2) {
+  if (level === 'EASY' && myHandValue <= Math.min(10, maxHandValueToTick + 2) && Math.random() < 0.2) {
     return true;
   }
 
@@ -620,11 +633,11 @@ export const botChooseCardsToDiscard = (aiPlayer: LocalPlayer, round: LocalRound
   const level: AiLevel = aiPlayer.aiLevel || 'MEDIUM';
   const topDiscard = round.discardPile[round.discardPile.length - 1] || null;
 
-  // 1. Match top discard to avoid drawing
-  if (topDiscard && (level !== 'EASY' || Math.random() < 0.7)) {
-    const matching = hand.filter(c => c.rank === topDiscard.rank);
+  // 1. Match top discard to avoid drawing (never burn 0-pt Jokers)
+  if (topDiscard && !topDiscard.joker && topDiscard.rank && (level !== 'EASY' || Math.random() < 0.7)) {
+    const matching = hand.filter(c => !c.joker && c.rank === topDiscard.rank);
     if (matching.length > 0) {
-      return matching; // Multi-discard all matching
+      return matching; // Multi-discard all matching non-joker cards
     }
   }
 
@@ -636,8 +649,9 @@ export const botChooseCardsToDiscard = (aiPlayer: LocalPlayer, round: LocalRound
     }
   }
 
-  // 2. Discard pair/set of highest rank (excluding jokers)
+  // 2. Discard pair/set of highest rank only if its total value beats the highest single card
   const nonJokers = hand.filter(c => !c.joker);
+  const maxSingleValue = nonJokers.reduce((max, c) => Math.max(max, c.value || 0), 0);
   const byRank: Record<string, Card[]> = {};
   for (const c of nonJokers) {
     if (c.rank) {
@@ -651,7 +665,7 @@ export const botChooseCardsToDiscard = (aiPlayer: LocalPlayer, round: LocalRound
   for (const rank of Object.keys(byRank)) {
     const group = byRank[rank];
     const groupValue = group.reduce((sum, c) => sum + (c.value || 0), 0);
-    if (group.length >= 2 && groupValue > bestGroupValue) {
+    if (group.length >= 2 && groupValue >= maxSingleValue && groupValue > bestGroupValue) {
       bestGroupValue = groupValue;
       bestGroup = group;
     }

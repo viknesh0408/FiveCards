@@ -3,6 +3,7 @@ import type { SanitizedGame } from '../hooks/useWebSocket';
 import { Card } from './Card';
 import { AvatarImage } from './AvatarImage';
 import { getAvatarPic, calculateHandValue } from '../utils/gameHelpers';
+import { GameIcon } from './GameIcon';
 
 interface RoundResultModalProps {
   gameState: SanitizedGame;
@@ -91,6 +92,8 @@ export const RoundResultModal: React.FC<RoundResultModalProps> = ({
                 <span className="text-cyan"> Declared! (0 points)</span>
               )}
             </>
+          ) : endCondition === 'DECK_EXHAUSTED' ? (
+            <>Draw pile ran out! Player with the lowest hand value gets 0 points.</>
           ) : (
             <>Round ended! Player with the lowest hand value gets 0 points.</>
           )}
@@ -125,8 +128,9 @@ export const RoundResultModal: React.FC<RoundResultModalProps> = ({
                   </span>
                   
                   {isTickDeclaringPlayer && (
-                    <span className="result-badge tick" style={{ background: isWrongTick ? 'var(--color-red)' : 'var(--color-green)', color: isWrongTick ? '#ffffff' : '#040814' }}>
-                      {isWrongTick ? 'Wrong declare 🔔' : 'Declared 🔔'}
+                    <span className="result-badge tick" style={{ background: isWrongTick ? 'var(--color-red)' : 'var(--color-green)', color: isWrongTick ? '#ffffff' : '#040814', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                      <span>{isWrongTick ? 'Wrong declare' : 'Declared'}</span>
+                      <GameIcon name="bell" size={12} color={isWrongTick ? '#ffffff' : '#040814'} />
                     </span>
                   )}
                   {isWinner && !isTickDeclaringPlayer && (
@@ -201,8 +205,9 @@ export const RoundResultModal: React.FC<RoundResultModalProps> = ({
               } else {
                 return (
                   <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '8px' }}>
-                    <p className="text-cyan" style={{ fontSize: '1rem', margin: '0', fontWeight: 600 }}>
-                      Waiting for host to start next round... ⌛
+                    <p className="text-cyan" style={{ fontSize: '1rem', margin: '0', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                      <span>Waiting for host to start next round...</span>
+                      <GameIcon name="timer" size={15} />
                     </p>
                   </div>
                 );
@@ -251,12 +256,19 @@ export const RoundResultModal: React.FC<RoundResultModalProps> = ({
       {showStreakCelebration && (
         <div className="streak-celebration-overlay" onClick={() => setShowStreakCelebration(false)}>
           <div className="streak-celebration-content" onClick={e => e.stopPropagation()}>
-            <div className="fire-streak-badge">🔥 🔥 🔥</div>
+            <div className="fire-streak-badge" style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', justifyContent: 'center' }}>
+              <GameIcon name="flame" size={24} />
+              <GameIcon name="flame" size={24} />
+              <GameIcon name="flame" size={24} />
+            </div>
             <h1 className="streak-title animate-bounce">TICK STREAK!</h1>
             <p className="streak-desc">3 Correct Declares in a Row!</p>
             <div className="streak-sub">Unstoppable performance in {maxRounds} rounds!</div>
             <button className="btn-primary" style={{ marginTop: '24px', padding: '10px 24px' }} onClick={() => setShowStreakCelebration(false)}>
-              Awesomeness! 🚀
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                <span>Awesomeness!</span>
+                <GameIcon name="rocket" size={16} />
+              </span>
             </button>
           </div>
           {!isBatterySaver && flameParticles.map((p) => (
@@ -270,7 +282,7 @@ export const RoundResultModal: React.FC<RoundResultModalProps> = ({
                 fontSize: p.fontSize,
               }}
             >
-              🔥
+              <GameIcon name="flame" size="1em" />
             </span>
           ))}
         </div>

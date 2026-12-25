@@ -1,13 +1,18 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   initDailyState,
   claimDailyReward,
   claimMission,
+  equipShopItem,
   getDailyRewardForDay,
   getDailyRewardsForState,
+  getTimeUntilMidnightText,
 } from '../utils/dailySystem';
 import type { DailyState, DailyReward } from '../utils/dailySystem';
-import { hapticMedium } from '../utils/haptics';
+import { hapticMedium, hapticSelection } from '../utils/haptics';
+import { soundEffects } from '../utils/soundEffects';
+import { GameIcon } from './GameIcon';
+import { resolveGameIconName } from '../utils/gameIcons';
 
 interface DailyPanelProps {
   onBack: () => void;
@@ -17,24 +22,80 @@ interface DailyPanelProps {
 export const DailyPanel: React.FC<DailyPanelProps> = ({ onBack, onStateChange }) => {
   const [state, setState] = useState<DailyState>(() => initDailyState());
   const [claimingId, setClaimingId] = useState<string | null>(null);
+  const [resetText, setResetText] = useState<string>(() => getTimeUntilMidnightText());
+  const [unlockedBanner, setUnlockedBanner] = useState<{
+    label: string;
+    unlockType: 'cardBack' | 'avatarPic';
+    unlockItemId: string;
+    equipped: boolean;
+  } | null>(null);
 
-  // Cycle display day (1-7) and cycle number
-  const displayDay = ((state.streakDay - 1) % 7) + 1;
-  const cycleNum = Math.floor((state.streakDay - 1) / 7) + 1;
-  const todayReward = getDailyRewardForDay(state.streakDay, state);
+  // Sync automatically on foreground resume & across midnight
+  useEffect(() => {
+    const syncDaily = () => {
+      const next = initDailyState();
+      setState(next);
+      setResetText(getTimeUntilMidnightText());
+      onStateChange?.();
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncDaily();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    const interval = setInterval(syncDaily, 30000);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      clearInterval(interval);
+    };
+  }, [onStateChange]);
+
+  // Safe streak math (1..7 inside current cycle)
+  const safeStreakDay = Math.max(1, state.streakDay || 1);
+  const displayDay = ((safeStreakDay - 1) % 7) + 1;
+  const cycleNum = Math.floor((safeStreakDay - 1) / 7) + 1;
+  const todayReward = getDailyRewardForDay(safeStreakDay, state);
+  const cycleRewards = getDailyRewardsForState(state);
 
   const handleClaimReward = () => {
     if (state.todayRewardClaimed) return;
     hapticMedium();
+    soundEffects.playWin();
     setClaimingId('reward');
+
+    const rewardSnapshot = todayReward;
     const newState = claimDailyReward();
     setState(newState);
     onStateChange?.();
+
+    if (!rewardSnapshot.convertedToCoins && rewardSnapshot.unlockType && rewardSnapshot.unlockItemId) {
+      setUnlockedBanner({
+        label: rewardSnapshot.label,
+        unlockType: rewardSnapshot.unlockType,
+        unlockItemId: rewardSnapshot.unlockItemId,
+        equipped: false,
+      });
+    }
+
     setTimeout(() => setClaimingId(null), 700);
+  };
+
+  const handleEquipUnlocked = () => {
+    if (!unlockedBanner) return;
+    hapticSelection();
+    const updated = equipShopItem(unlockedBanner.unlockType, unlockedBanner.unlockItemId);
+    setState(updated);
+    setUnlockedBanner({ ...unlockedBanner, equipped: true });
+    onStateChange?.();
   };
 
   const handleClaimMission = (id: string) => {
     hapticMedium();
+    soundEffects.playClick();
     setClaimingId(id);
     const newState = claimMission(id);
     setState(newState);
@@ -62,7 +123,7 @@ export const DailyPanel: React.FC<DailyPanelProps> = ({ onBack, onStateChange })
       <div className="daily-header">
         <button className="mm-back-btn" onClick={onBack}>← Back</button>
         <div className="daily-coins-pill">
-          <span>🪙</span>
+          <GameIcon name="coin" size={16} />
           <span className="daily-coins-val">{state.coins.toLocaleString()}</span>
         </div>
       </div>
@@ -72,19 +133,22 @@ export const DailyPanel: React.FC<DailyPanelProps> = ({ onBack, onStateChange })
         {/* ── SECTION 1: Login Reward ──────────────────────── */}
         <div className="daily-card glass-panel">
           <div className="daily-card-head">
-            <span className="daily-card-head-icon">📅</span>
+            <span className="daily-card-head-icon"><GameIcon name="calendar" size={24} /></span>
             <div className="daily-card-head-text">
               <div className="daily-card-title">Daily Login Reward</div>
               <div className="daily-card-subtitle">
-                🔥 Day <strong>{state.streakDay}</strong> Streak
+                <GameIcon name="flame" size={14} /> Day <strong>{safeStreakDay}</strong> Streak
                 {cycleNum > 1 && <span className="daily-cycle-badge"> Cycle {cycleNum}</span>}
               </div>
             </div>
+            <span className="daily-reset-pill">
+              {state.todayRewardClaimed ? `Next: ${resetText}` : `Day ${displayDay}/7`}
+            </span>
           </div>
 
           {/* 7-day calendar strip */}
           <div className="daily-strip">
-            {getDailyRewardsForState(state).map((reward, i) => {
+            {cycleRewards.map((reward, i) => {
               const dayNum = i + 1;
               const isToday = dayNum === displayDay;
               const isPast = dayNum < displayDay;
@@ -103,11 +167,11 @@ export const DailyPanel: React.FC<DailyPanelProps> = ({ onBack, onStateChange })
                   ].filter(Boolean).join(' ')}
                   title={`Day ${dayNum}: ${reward.label}`}
                 >
-                  <span className="dsd-num">Day {dayNum}</span>
+                  <span className="dsd-num">{isToday ? 'Today' : `Day ${dayNum}`}</span>
                   <span className="dsd-icon">
-                    {isClaimed ? '✓' : reward.icon}
+                    <GameIcon name={isClaimed ? 'check' : resolveGameIconName(reward.icon)} size={18} />
                   </span>
-                  <span className="dsd-label">{reward.label.split(' ')[0]}</span>
+                  <span className="dsd-label">{reward.shortLabel || reward.label.split(' ')[0]}</span>
                 </div>
               );
             })}
@@ -115,18 +179,38 @@ export const DailyPanel: React.FC<DailyPanelProps> = ({ onBack, onStateChange })
 
           {/* Today's reward banner */}
           <div
-            className="daily-today-reward"
+            className={`daily-today-reward ${state.todayRewardClaimed ? 'claimed-state' : ''}`}
             style={{ background: rewardGradient(todayReward.type) }}
           >
-            <span className="dtr-icon">{todayReward.icon}</span>
+            <span className="dtr-icon">
+              <GameIcon name={resolveGameIconName(todayReward.icon)} size={24} />
+            </span>
             <div className="dtr-info">
               <span className="dtr-label">{todayReward.label}</span>
               <span className="dtr-desc">{todayReward.description}</span>
             </div>
             {todayReward.coinValue > 0 && (
-              <span className="dtr-coins">+{todayReward.coinValue} 🪙</span>
+              <span className="dtr-coins" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                +{todayReward.coinValue} <GameIcon name="coin" size={14} />
+              </span>
             )}
           </div>
+
+          {unlockedBanner && (
+            <div className="daily-unlock-banner">
+              <div className="daily-unlock-text">
+                <GameIcon name="celebrate" size={16} />
+                <span>Unlocked <strong>{unlockedBanner.label}</strong>!</span>
+              </div>
+              <button
+                className={`daily-equip-now-btn ${unlockedBanner.equipped ? 'equipped' : ''}`}
+                onClick={handleEquipUnlocked}
+                disabled={unlockedBanner.equipped}
+              >
+                {unlockedBanner.equipped ? 'Equipped ✓' : 'Equip Now'}
+              </button>
+            </div>
+          )}
 
           {/* Claim button */}
           <button
@@ -139,21 +223,25 @@ export const DailyPanel: React.FC<DailyPanelProps> = ({ onBack, onStateChange })
             onClick={handleClaimReward}
             disabled={state.todayRewardClaimed}
           >
-            {state.todayRewardClaimed
-              ? '✓ Claimed — Come back tomorrow!'
-              : `🎁 Claim Reward: ${todayReward.label}`}
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', justifyContent: 'center' }}>
+              {state.todayRewardClaimed ? (
+                <><GameIcon name="check" size={16} /> Claimed Today · Next in {resetText}</>
+              ) : (
+                <><GameIcon name="gift" size={16} /> Claim Reward: {todayReward.label}</>
+              )}
+            </span>
           </button>
         </div>
 
         {/* ── SECTION 2: Daily Missions ────────────────────── */}
         <div className="daily-card glass-panel daily-missions-card">
           <div className="daily-card-head">
-            <span className="daily-card-head-icon">🎯</span>
+            <span className="daily-card-head-icon"><GameIcon name="target" size={24} /></span>
             <div className="daily-card-head-text">
               <div className="daily-card-title">Daily Missions</div>
               <div className="daily-card-subtitle">Complete missions to earn bonus coins</div>
             </div>
-            <span className="daily-reset-pill">Resets midnight</span>
+            <span className="daily-reset-pill">Resets in {resetText}</span>
           </div>
 
           <div className="daily-mission-list">
@@ -171,7 +259,7 @@ export const DailyPanel: React.FC<DailyPanelProps> = ({ onBack, onStateChange })
                     isClaimed ? 'done' : '',
                   ].filter(Boolean).join(' ')}
                 >
-                  <span className="dm-icon">{mission.icon}</span>
+                  <span className="dm-icon"><GameIcon name={resolveGameIconName(mission.icon)} size={22} /></span>
 
                   <div className="dm-body">
                     <div className="dm-label">{mission.label}</div>
@@ -185,9 +273,9 @@ export const DailyPanel: React.FC<DailyPanelProps> = ({ onBack, onStateChange })
                   </div>
 
                   <div className="dm-right">
-                    <span className="dm-coin-label">+75 🪙</span>
+                    <span className="dm-coin-label" style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>+75 <GameIcon name="coin" size={13} /></span>
                     {isClaimed ? (
-                      <span className="dm-done-badge">✓</span>
+                      <span className="dm-done-badge"><GameIcon name="check" size={14} /></span>
                     ) : isComplete ? (
                       <button
                         className={`dm-claim-btn ${claimingId === mission.id ? 'burst' : ''}`}
@@ -196,7 +284,7 @@ export const DailyPanel: React.FC<DailyPanelProps> = ({ onBack, onStateChange })
                         Claim!
                       </button>
                     ) : (
-                      <span className="dm-locked">🔒</span>
+                      <span className="dm-locked"><GameIcon name="lock" size={15} /></span>
                     )}
                   </div>
                 </div>
@@ -207,10 +295,12 @@ export const DailyPanel: React.FC<DailyPanelProps> = ({ onBack, onStateChange })
           {/* Summary footer */}
           <div className="daily-missions-summary">
             <span>{completedMissions} / {state.missions.length} missions claimed</span>
-            <span className="dms-bonus">
-              {completedMissions === state.missions.length
-                ? '🎉 All done today!'
-                : `Max +${state.missions.length * 75} 🪙 today`}
+            <span className="dms-bonus" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+              {completedMissions === state.missions.length ? (
+                <><GameIcon name="celebrate" size={15} /> All done today!</>
+              ) : (
+                <>Max +{state.missions.length * 75} <GameIcon name="coin" size={13} /> today</>
+              )}
             </span>
           </div>
         </div>

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { GameIcon } from "./GameIcon";
 
 type Props = {
   version: string;
@@ -104,7 +105,10 @@ export default function UpdateModal({
             }}
             onClick={() => window.open(storeUrl, "_blank", "noopener,noreferrer")}
           >
-            Update on Play Store 🚀
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', justifyContent: 'center' }}>
+              <GameIcon name="rocket" size={16} />
+              <span>Update on Play Store</span>
+            </span>
           </button>
           
           <button

@@ -1,4 +1,5 @@
 import React from 'react';
+import { GameIcon, type GameIconName } from './GameIcon';
 
 interface AvatarImageProps {
   picId: string | null;
@@ -19,15 +20,15 @@ export const AvatarImage = React.memo<AvatarImageProps>(({ picId, name, classNam
   }
 
   if (picId === 'neon_matrix' || picId === 'cosmic_vortex' || picId === 'cyber_skull' || picId === 'retro_wave') {
-    const emojiMap: Record<string, string> = {
-      neon_matrix: '🤖',
-      cosmic_vortex: '🌌',
-      cyber_skull: '💀',
-      retro_wave: '🌴'
+    const iconMap: Record<string, GameIconName> = {
+      neon_matrix: 'bot',
+      cosmic_vortex: 'galaxy',
+      cyber_skull: 'skull',
+      retro_wave: 'palm'
     };
     return (
       <div className={`premium-avatar-crest premium-anim-${picId} ${className}`} style={style}>
-        {emojiMap[picId]}
+        <GameIcon name={iconMap[picId]} size="1.15em" />
       </div>
     );
   }

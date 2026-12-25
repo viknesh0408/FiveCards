@@ -1,5 +1,7 @@
 package com.game.tickgame.controller;
 
+import com.game.tickgame.model.Game;
+import com.game.tickgame.service.GameEngine;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -25,6 +27,9 @@ public class VoiceSignalController {
     @Autowired
     private SimpMessagingTemplate messagingTemplate;
 
+    @Autowired
+    private GameEngine gameEngine;
+
     /**
      * Relay a WebRTC signaling message to a specific player.
      *
@@ -40,9 +45,27 @@ public class VoiceSignalController {
             @DestinationVariable String gameId,
             Map<String, Object> payload) {
 
-        String targetPlayerId = (String) payload.get("targetPlayerId");
-        if (targetPlayerId == null || targetPlayerId.isEmpty()) {
+        if (payload == null || gameId == null) {
+            return;
+        }
+
+        Object rawTarget = payload.get("targetPlayerId");
+        Object rawSender = payload.get("fromPlayerId");
+        if (!(rawTarget instanceof String) || ((String) rawTarget).isEmpty()) {
             return; // Invalid message — drop silently
+        }
+        if (!(rawSender instanceof String) || ((String) rawSender).isEmpty()) {
+            return;
+        }
+        String targetPlayerId = (String) rawTarget;
+        String senderPlayerId = (String) rawSender;
+        if (targetPlayerId.equals(senderPlayerId)) {
+            return; // Ignore self-targeted signal
+        }
+
+        Game game = gameEngine.getGame(gameId);
+        if (game == null || game.getPlayerById(senderPlayerId) == null || game.getPlayerById(targetPlayerId) == null) {
+            return; // Drop signals for unknown rooms or non-participants
         }
 
         // Forward the entire payload to the target player's private voice topic

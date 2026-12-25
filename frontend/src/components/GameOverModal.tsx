@@ -5,6 +5,7 @@ import type { PlayerStats } from '../utils/statsSystem';
 import { recordGameResult } from '../utils/dailySystem';
 import { AvatarImage } from './AvatarImage';
 import { getAvatarPic } from '../utils/gameHelpers';
+import { GameIcon } from './GameIcon';
 
 interface GameOverModalProps {
   gameState: SanitizedGame;
@@ -94,16 +95,6 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
       });
     }
 
-    gameStats = processGameEndStats(
-      myPlacement,
-      totalPlayersCount,
-      isMultiplayerGame,
-      roundScores,
-      declaresCorrect,
-      declaresWrong
-    );
-    Promise.resolve().then(() => setStatsResults(gameStats));
-
     const opponentsList = players
       .filter(p => p.id !== currentPlayerId)
       .map(p => ({
@@ -127,6 +118,16 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
       roundsCount: gameState.rounds ? gameState.rounds.length : 0,
       roundScores: roundScores,
     });
+
+    gameStats = processGameEndStats(
+      myPlacement,
+      totalPlayersCount,
+      isMultiplayerGame,
+      roundScores,
+      declaresCorrect,
+      declaresWrong
+    );
+    Promise.resolve().then(() => setStatsResults(gameStats));
 
     // Update daily mission progress for this game
     recordGameResult(
@@ -183,7 +184,11 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
         {renderConfetti()}
 
       <div className="modal-content glass-panel game-over-modal-content" style={{ zIndex: 20 }}>
-        <h1 className="menu-title text-gold game-over-modal-title">🏆 GAME OVER 🏆</h1>
+        <h1 className="menu-title text-gold game-over-modal-title" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: '10px' }}>
+          <GameIcon name="trophy" size={28} />
+          <span>GAME OVER</span>
+          <GameIcon name="trophy" size={28} />
+        </h1>
 
         <p className="modal-subtitle game-over-modal-subtitle" style={{ color: 'rgba(255,255,255,0.9)' }}>
           {isDraw ? (
@@ -195,7 +200,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
 
         {hasPlayerLeft && (
           <div className="glass-panel" style={{ margin: '16px auto', padding: '12px 24px', borderColor: 'var(--color-red)', color: 'var(--color-red)', fontWeight: 800, textShadow: '0 0 5px var(--color-red-glow)', display: 'flex', alignItems: 'center', gap: '8px', justifyContent: 'center', borderRadius: '8px', background: 'rgba(239, 68, 68, 0.05)' }}>
-            <span>⚠️</span> Opponent left the match. Match ended.
+            <GameIcon name="warning" size={16} color="var(--color-gold)" /> Opponent left the match. Match ended.
           </div>
         )}
 
@@ -207,7 +212,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                     <AvatarImage picId={getAvatarPic(podium2nd, currentPlayerId)} name={podium2nd.name} />
                   </div>
               <span className="podium-name">{podium2ndName}</span>
-              <span className="podium-crown">🥈</span>
+              <span className="podium-crown"><GameIcon name="medal-silver" size={28} /></span>
               <span className="podium-number">2</span>
               <span className="podium-score">{podium2nd.totalScore} pts</span>
             </div>
@@ -218,7 +223,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                     <AvatarImage picId={getAvatarPic(podium1st, currentPlayerId)} name={podium1st.name} />
                   </div>
               <span className="podium-name" style={{ fontSize: '0.95rem' }}>{podium1stName}</span>
-              <span className="podium-crown" style={{ fontSize: '2.2rem', top: '-42px' }}>👑</span>
+              <span className="podium-crown" style={{ fontSize: '2.2rem', top: '-42px' }}><GameIcon name="crown" size={34} /></span>
               <span className="podium-number" style={{ color: 'var(--color-gold)' }}>1</span>
               <span className="podium-score">{podium1st.totalScore} pts</span>
             </div>
@@ -229,7 +234,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
                     <AvatarImage picId={getAvatarPic(podium3rd, currentPlayerId)} name={podium3rd.name} />
                   </div>
               <span className="podium-name">{podium3rdName}</span>
-              <span className="podium-crown">🥉</span>
+              <span className="podium-crown"><GameIcon name="medal-bronze" size={28} /></span>
               <span className="podium-number">3</span>
               <span className="podium-score">{podium3rd.totalScore} pts</span>
             </div>
@@ -271,8 +276,8 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
               {/* Win Streak Card */}
               <div className="recap-stat-card">
                 <span className="recap-stat-label">Streak</span>
-                <span className="recap-stat-big" style={{ color: '#f97316' }}>
-                  🔥 {statsResults.winStreakCurrent}
+                <span className="recap-stat-big" style={{ color: '#f97316', display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'center' }}>
+                  <GameIcon name="flame" size={20} /> {statsResults.winStreakCurrent}
                 </span>
                 <span className="recap-stat-sub">
                   Best Streak: {statsResults.winStreakBest}
@@ -366,13 +371,22 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
         )}
 
         <div className="game-over-buttons">
-          <button 
-            className="btn-primary" 
-            onClick={onPlayAgain} 
-            disabled={hasPlayerLeft}
-          >
-            Play Again 🔄
-          </button>
+          {(!isMultiplayerGame || gameState.hostId === currentPlayerId) ? (
+            <button
+              className="btn-primary"
+              onClick={onPlayAgain}
+              disabled={hasPlayerLeft}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', justifyContent: 'center' }}>
+                <span>Play Again</span>
+                <GameIcon name="refresh" size={16} />
+              </span>
+            </button>
+          ) : (
+            <button className="btn-primary" disabled title="Only the room host can restart">
+              Waiting for Host...
+            </button>
+          )}
           {hasPlayerLeft ? (
             <button className="btn-secondary" onClick={onMainMenu}>
               Exit Match

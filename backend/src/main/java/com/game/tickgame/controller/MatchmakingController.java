@@ -1,10 +1,12 @@
 package com.game.tickgame.controller;
 
 import com.game.tickgame.service.MatchmakingService;
+import com.game.tickgame.service.MatchmakingService.MatchmakingSnapshot;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.HashMap;
 import java.util.Map;
 
 /**
@@ -12,7 +14,7 @@ import java.util.Map;
  *
  * POST   /api/matchmaking/join    — join the queue
  * DELETE /api/matchmaking/leave   — leave the queue (cancel search)
- * GET    /api/matchmaking/status  — poll queue position & size
+ * GET    /api/matchmaking/status  — poll queue position, size, countdown & match fallback
  */
 @RestController
 @RequestMapping("/api/matchmaking")
@@ -39,13 +41,18 @@ public class MatchmakingController {
             return ResponseEntity.badRequest().body(Map.of("error", "name is required"));
         }
 
-        int queueSize = matchmakingService.enqueue(playerId, name, avatar, avatarPic);
+        MatchmakingSnapshot snapshot = matchmakingService.enqueueAndSnapshot(playerId, name, avatar, avatarPic);
 
-        return ResponseEntity.ok(Map.of(
-            "queueSize", queueSize,
-            "maxPlayers", 4,
-            "estimatedWaitSec", Math.max(0, 15 - (queueSize - 1) * 3)
-        ));
+        Map<String, Object> response = new HashMap<>();
+        response.put("queueSize", snapshot.queueSize());
+        response.put("maxPlayers", snapshot.maxPlayers());
+        response.put("remainingSec", snapshot.remainingSec());
+        response.put("estimatedWaitSec", snapshot.remainingSec());
+        response.put("players", snapshot.players());
+        if (snapshot.matchedGameId() != null) {
+            response.put("matchedGameId", snapshot.matchedGameId());
+        }
+        return ResponseEntity.ok(response);
     }
 
     /**
@@ -65,13 +72,21 @@ public class MatchmakingController {
      */
     @GetMapping("/status")
     public ResponseEntity<?> getStatus(@RequestParam String playerId) {
-        int queueSize = matchmakingService.getQueueSize();
-        int position  = matchmakingService.getQueuePosition(playerId);
-        return ResponseEntity.ok(Map.of(
-            "inQueue", position > 0,
-            "position", Math.max(0, position),
-            "queueSize", queueSize,
-            "maxPlayers", 4
-        ));
+        if (playerId == null || playerId.isBlank()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "playerId is required"));
+        }
+        MatchmakingSnapshot snapshot = matchmakingService.getStatusSnapshot(playerId);
+
+        Map<String, Object> response = new HashMap<>();
+        response.put("inQueue", snapshot.inQueue());
+        response.put("position", snapshot.position());
+        response.put("queueSize", snapshot.queueSize());
+        response.put("maxPlayers", snapshot.maxPlayers());
+        response.put("remainingSec", snapshot.remainingSec());
+        response.put("players", snapshot.players());
+        if (snapshot.matchedGameId() != null) {
+            response.put("matchedGameId", snapshot.matchedGameId());
+        }
+        return ResponseEntity.ok(response);
     }
 }

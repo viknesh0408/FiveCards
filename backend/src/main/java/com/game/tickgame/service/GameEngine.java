@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 @Service
 public class GameEngine {
@@ -24,6 +25,11 @@ public class GameEngine {
     // In-memory store of active game sessions and their last access timestamps
     private final ConcurrentHashMap<String, Game> activeGames = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> gameLastActivity = new ConcurrentHashMap<>();
+    private Consumer<String> onGameRemoved;
+
+    public void setOnGameRemoved(Consumer<String> onGameRemoved) {
+        this.onGameRemoved = onGameRemoved;
+    }
 
     private static final long FINISHED_GAME_TTL_MS = 15 * 60 * 1000L; // 15 min
     private static final long STALE_GAME_TTL_MS = 2 * 60 * 60 * 1000L; // 2 hours
@@ -52,6 +58,9 @@ public class GameEngine {
     public void removeGame(String gameId) {
         activeGames.remove(gameId);
         gameLastActivity.remove(gameId);
+        if (onGameRemoved != null) {
+            onGameRemoved.accept(gameId);
+        }
     }
 
     /**
@@ -67,8 +76,7 @@ public class GameEngine {
             long age = now - lastSeen;
             boolean isFinished = game.getStatus() == GameStatus.GAME_OVER;
             if ((isFinished && age > FINISHED_GAME_TTL_MS) || age > STALE_GAME_TTL_MS) {
-                activeGames.remove(id);
-                gameLastActivity.remove(id);
+                removeGame(id);
             }
         }
     }
@@ -79,18 +87,18 @@ public class GameEngine {
             throw new IllegalArgumentException("Game not found: " + gameId);
         }
 
+        // Check if player already exists first so reconnects/duplicate joins are idempotent
+        Player existing = game.getPlayerById(playerId);
+        if (existing != null) {
+            return existing;
+        }
+
         if (game.getStatus() != GameStatus.WAITING_FOR_PLAYERS) {
             throw new IllegalStateException("Game already started or finished");
         }
 
         if (game.getPlayers().size() >= 6) {
             throw new IllegalStateException("Game lobby is full (max 6 players)");
-        }
-
-        // Check if player already exists
-        Player existing = game.getPlayerById(playerId);
-        if (existing != null) {
-            return existing;
         }
 
         Player player = new Player();
@@ -151,6 +159,9 @@ public class GameEngine {
     public void startNewGame(String gameId) {
         Game game = activeGames.get(gameId);
         if (game == null) return;
+        if (game.getPlayers() == null || game.getPlayers().size() < 2) {
+            throw new IllegalStateException("At least 2 players are required to start a game.");
+        }
 
         game.setCurrentRoundNumber(0);
         game.setNextRoundStartIndex(0); // Round 1 always starts with player 0 (index 0)
@@ -159,25 +170,30 @@ public class GameEngine {
         for (Player p : game.getPlayers()) {
             p.setTotalScore(0);
             p.setRoundScore(0);
+            p.setTimeoutCount(0);
+            p.setDeclaredTick(false);
+            p.setReady(p.isAi());
         }
         startNextRound(gameId);
     }
 
     public void startNextRound(String gameId) {
         Game game = activeGames.get(gameId);
-        if (game == null) return;
+        if (game == null || game.getPlayers() == null || game.getPlayers().isEmpty()) return;
 
         int nextRoundNumber = game.getCurrentRoundNumber() + 1;
         System.out.println("[startNextRound] currentRound=" + game.getCurrentRoundNumber() + ", maxRounds=" + game.getMaxRounds() + ", nextRoundNumber=" + nextRoundNumber);
         if (nextRoundNumber > game.getMaxRounds()) {
-            // Don't end game here - let the frontend handle the transition
-            System.out.println("[startNextRound] Last round reached, not ending game - waiting for frontend");
-            // The round result modal will show, then when user clicks, game ends
+            endGame(game);
             return;
         }
 
         game.setCurrentRoundNumber(nextRoundNumber);
         game.setStatus(GameStatus.IN_PROGRESS);
+        for (Player p : game.getPlayers()) {
+            p.setDeclaredTick(false);
+            p.setReady(p.isAi());
+        }
 
         // 1. Create and Shuffle standard 52-card deck
         List<Card> deck = createStandardDeck();
@@ -229,13 +245,13 @@ public class GameEngine {
         round.setDiscardPile(discardPile);
 
         // 7. Choose starting player: always the next player clockwise from last round's starter.
-        //    nextRoundStartIndex was already set to the correct index before calling this method.
-        int startingPlayerIndex = game.getNextRoundStartIndex();
+        int playerCount = game.getPlayers().size();
+        int startingPlayerIndex = Math.floorMod(game.getNextRoundStartIndex(), playerCount);
         round.setCurrentPlayerIndex(startingPlayerIndex);
         round.setTurnStartedAt(System.currentTimeMillis());
 
         // Advance pointer NOW so the round AFTER this one starts with the next player clockwise.
-        int nextStart = (startingPlayerIndex + 1) % game.getPlayers().size();
+        int nextStart = (startingPlayerIndex + 1) % playerCount;
         game.setNextRoundStartIndex(nextStart);
         System.out.println("[startNextRound] Round " + nextRoundNumber + " starts with player index " + startingPlayerIndex + " (" + game.getPlayers().get(startingPlayerIndex).getName() + "). Next round will start with index " + nextStart);
 
@@ -280,9 +296,17 @@ public class GameEngine {
             drawnCard = round.getDiscardPile().remove(drawableIndex);
         } else {
             if (round.getDrawPile().isEmpty()) {
-                round.setEndCondition("DECK_EXHAUSTED");
-                endRound(game, round);
-                return null;
+                if (round.getDiscardPile() != null && round.getDiscardPile().size() > 1) {
+                    Card topDiscard = round.getDiscardPile().remove(round.getDiscardPile().size() - 1);
+                    round.getDrawPile().addAll(round.getDiscardPile());
+                    round.getDiscardPile().clear();
+                    round.getDiscardPile().add(topDiscard);
+                    Collections.shuffle(round.getDrawPile());
+                } else {
+                    round.setEndCondition("DECK_EXHAUSTED");
+                    endRound(game, round);
+                    return null;
+                }
             }
             drawnCard = round.getDrawPile().remove(0);
         }
@@ -376,11 +400,17 @@ public class GameEngine {
             throw new IllegalStateException("Already discarded this turn.");
         }
 
-        // Validate all cards share the same rank
+        // Validate all cards share the same rank (or all are Jokers)
+        boolean allJokers = cardsToDiscard.stream().allMatch(Card::isJoker);
         Rank targetRank = cardsToDiscard.get(0).getRank();
-        for (Card c : cardsToDiscard) {
-            if (c.getRank() != targetRank) {
+        if (!allJokers) {
+            if (targetRank == null) {
                 throw new IllegalArgumentException("All discarded cards must share the same rank.");
+            }
+            for (Card c : cardsToDiscard) {
+                if (c.getRank() != targetRank) {
+                    throw new IllegalArgumentException("All discarded cards must share the same rank.");
+                }
             }
         }
 
@@ -414,8 +444,8 @@ public class GameEngine {
         round.setHasDiscardedThisTurn(true);
         round.setCardsDiscardedThisTurn(resolvedCards.size());
 
-        // Check rank-match rule: if any discarded card matches the previous top card rank (or both are Jokers), no draw needed
-        if (previousTopCard != null && (previousTopCard.getRank() == targetRank || (previousTopCard.isJoker() && cardsToDiscard.get(0).isJoker()))) {
+        // Check rank-match rule: if discarded cards match the previous top card rank (or both are Jokers), no draw needed
+        if (previousTopCard != null && ((allJokers && previousTopCard.isJoker()) || (!allJokers && !previousTopCard.isJoker() && previousTopCard.getRank() == targetRank))) {
             round.setNeedsToDraw(false);
         } else {
             round.setNeedsToDraw(true);
@@ -512,6 +542,12 @@ public class GameEngine {
         round.setTurnStartedAt(System.currentTimeMillis());
     }
 
+    public void finishRoundEarly(Game game, Round round, String endCondition) {
+        if (game == null || round == null || round.isRoundEnded()) return;
+        round.setEndCondition(endCondition);
+        endRound(game, round);
+    }
+
     private void endRound(Game game, Round round) {
         round.setRoundEnded(true);
         scoreEngine.calculateRoundScores(game, round);
@@ -599,8 +635,8 @@ public class GameEngine {
         round.setCurrentPlayerIndex(index);
     }
 
-    private long getPlayersWithCardsCount(Game game) {
-        if (game.getPlayers() == null) return 0;
+    public long getPlayersWithCardsCount(Game game) {
+        if (game == null || game.getPlayers() == null) return 0;
         return game.getPlayers().stream()
                 .filter(p -> p.getHand() != null && !p.getHand().isEmpty())
                 .count();

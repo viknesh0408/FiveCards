@@ -78,13 +78,14 @@ public class AiEngine {
         AiLevel level = aiPlayer.getAiLevel() != null ? aiPlayer.getAiLevel() : AiLevel.MEDIUM;
         Card topDiscard = (round != null) ? round.getTopDiscardCard() : null;
 
-        // --- Priority 1: Match the top discard to avoid drawing ---
-        if (topDiscard != null && (level != AiLevel.EASY || random.nextInt(10) < 7)) {
+        // --- Priority 1: Match the top discard to avoid drawing (never burn 0-pt Jokers) ---
+        if (topDiscard != null && !topDiscard.isJoker() && topDiscard.getRank() != null
+                && (level != AiLevel.EASY || random.nextInt(10) < 7)) {
             List<Card> matchingCards = hand.stream()
-                    .filter(c -> c.getRank() == topDiscard.getRank())
+                    .filter(c -> !c.isJoker() && c.getRank() == topDiscard.getRank())
                     .collect(Collectors.toList());
             if (!matchingCards.isEmpty()) {
-                // Dump ALL matching cards (multi-discard) to maximally reduce hand value
+                // Dump ALL matching non-Joker cards (multi-discard) to maximally reduce hand value
                 return matchingCards;
             }
         }
@@ -101,13 +102,19 @@ public class AiEngine {
                 .filter(c -> !c.isJoker())
                 .collect(Collectors.groupingBy(Card::getRank));
 
-        // Find the rank group that gives the best value dump (highest total value, >= 2 cards preferred)
+        // Find the rank group that gives a better value dump than any single card
+        int maxSingleValue = hand.stream()
+                .filter(c -> !c.isJoker())
+                .mapToInt(Card::getValue)
+                .max()
+                .orElse(0);
+
         List<Card> bestGroup = null;
         int bestGroupValue = -1;
         for (Map.Entry<Rank, List<Card>> entry : byRank.entrySet()) {
             List<Card> group = entry.getValue();
             int groupValue = group.stream().mapToInt(Card::getValue).sum();
-            if (group.size() >= 2 && groupValue > bestGroupValue) {
+            if (group.size() >= 2 && groupValue >= maxSingleValue && groupValue > bestGroupValue) {
                 bestGroupValue = groupValue;
                 bestGroup = group;
             }
@@ -147,7 +154,7 @@ public class AiEngine {
         int myHandValue = aiPlayer.getHandValue();
         AiLevel level = aiPlayer.getAiLevel() != null ? aiPlayer.getAiLevel() : AiLevel.MEDIUM;
 
-        int maxHandValueToTick = (level == AiLevel.HARD) ? 7 : (level == AiLevel.EASY ? 12 : 10);
+        int maxHandValueToTick = (level == AiLevel.HARD) ? 7 : (level == AiLevel.EASY ? 11 : 9);
 
         for (Player p : game.getPlayers()) {
             if (!p.getId().equals(aiPlayer.getId()) && p.getHand() != null) {
@@ -162,10 +169,7 @@ public class AiEngine {
             }
         }
 
-        if (level == AiLevel.EASY && myHandValue <= maxHandValueToTick + 4 && random.nextInt(10) < 3) {
-            return true;
-        }
-        if (level == AiLevel.MEDIUM && myHandValue <= maxHandValueToTick + 2 && random.nextInt(10) < 2) {
+        if (level == AiLevel.EASY && myHandValue <= Math.min(10, maxHandValueToTick + 2) && random.nextInt(10) < 2) {
             return true;
         }
 

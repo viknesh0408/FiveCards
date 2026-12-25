@@ -5,6 +5,7 @@ import com.game.tickgame.model.Game;
 import com.game.tickgame.model.Player;
 import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 
@@ -19,20 +20,29 @@ import java.util.concurrent.atomic.AtomicReference;
  * A game starts immediately when 4 humans are queued, or after a 15-second
  * countdown (whichever comes first) — remaining slots are filled with AI bots.
  * When a match is formed, each human player receives a WebSocket push on
- * {@code /topic/matchmaking/{playerId}} with payload {@code { "type": "MATCH_FOUND", "gameId": "..." }}.
+ * {@code /topic/matchmaking/{playerId}} with payload {@code { "type": "MATCH_FOUND", "gameId": "..." }},
+ * and {@link #getStatusSnapshot} also exposes {@code matchedGameId} as a REST fallback.
  * </p>
  */
 @Service
 public class MatchmakingService {
 
     /** Maximum humans per matchmade game. */
-    private static final int MAX_PLAYERS = 4;
+    public static final int MAX_PLAYERS = 4;
 
     /** Seconds to wait for humans before filling with bots. */
     private static final long BOT_FILL_DELAY_SEC = 15;
 
+    /** Retention window for REST matchedGameId fallback lookup. */
+    private static final long MATCH_RESULT_TTL_MS = 120_000L;
+
     @Autowired
     private SimpMessagingTemplate messagingTemplate;
+
+    @Autowired(required = false)
+    private ApplicationEventPublisher eventPublisher;
+
+    public record MatchCreatedEvent(String gameId) {}
 
     @Autowired
     private GameEngine gameEngine;
@@ -40,8 +50,9 @@ public class MatchmakingService {
     @Autowired
     private GamePersistenceService gamePersistenceService;
 
-    // Thread-safe queue of waiting players
+    // Waiting queue & recent match lookup for missed WS push fallback
     private final ConcurrentLinkedDeque<QueueEntry> queue = new ConcurrentLinkedDeque<>();
+    private final ConcurrentHashMap<String, MatchedEntry> recentMatches = new ConcurrentHashMap<>();
 
     // Scheduler for bot-fill countdown
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
@@ -50,8 +61,9 @@ public class MatchmakingService {
         return t;
     });
 
-    // Reference to the current countdown task so it can be cancelled/reset
+    // Reference to the current countdown task and deadline
     private final AtomicReference<ScheduledFuture<?>> countdownTask = new AtomicReference<>(null);
+    private volatile long countdownEndsAtMs = 0L;
 
     // Lock to synchronise queue mutations + match creation
     private final Object lock = new Object();
@@ -64,29 +76,34 @@ public class MatchmakingService {
      * @return current queue size after adding
      */
     public int enqueue(String playerId, String name, String avatar, String avatarPic) {
-        synchronized (lock) {
-            long cutoff = System.currentTimeMillis() - 180_000L; // Evict stale entries older than 3 min
-            queue.removeIf(e -> e.enqueuedAt < cutoff);
+        return enqueueAndSnapshot(playerId, name, avatar, avatarPic).queueSize();
+    }
 
-            // Prevent duplicate entries
-            boolean alreadyQueued = queue.stream().anyMatch(e -> e.playerId.equals(playerId));
-            if (!alreadyQueued) {
-                queue.addLast(new QueueEntry(playerId, name, avatar, avatarPic));
-                System.out.println("[MATCHMAKING] Enqueued: " + name + " (" + playerId + "). Queue size: " + queue.size());
-            }
+    /**
+     * Adds a player to the matchmaking queue and returns full queue/match snapshot.
+     */
+    public MatchmakingSnapshot enqueueAndSnapshot(String playerId, String name, String avatar, String avatarPic) {
+        synchronized (lock) {
+            pruneStaleEntries();
+            recentMatches.remove(playerId);
+
+            // Prevent duplicate entries; refresh profile if re-joining
+            queue.removeIf(e -> e.playerId.equals(playerId));
+            queue.addLast(new QueueEntry(playerId, name, avatar, avatarPic));
+            System.out.println("[MATCHMAKING] Enqueued: " + name + " (" + playerId + "). Queue size: " + queue.size());
 
             int size = queue.size();
+            String createdGameId = null;
 
             if (size >= MAX_PLAYERS) {
-                // Instant match — 4 humans ready
                 cancelCountdown();
-                createMatch();
-            } else {
-                // Start or reset the bot-fill countdown
-                resetCountdown();
+                createdGameId = createMatch();
+            } else if (countdownTask.get() == null) {
+                // Start 15s timer only when first player starts the lobby so countdown never jumps backwards
+                startCountdown();
             }
 
-            return size;
+            return buildSnapshotLocked(playerId, createdGameId);
         }
     }
 
@@ -124,12 +141,72 @@ public class MatchmakingService {
         return -1;
     }
 
+    /**
+     * Returns a synchronized snapshot of queue state + matched game fallback for REST polling.
+     */
+    public MatchmakingSnapshot getStatusSnapshot(String playerId) {
+        synchronized (lock) {
+            pruneStaleEntries();
+            MatchedEntry matched = recentMatches.get(playerId);
+            String matchedGameId = matched != null ? matched.gameId : null;
+            return buildSnapshotLocked(playerId, matchedGameId);
+        }
+    }
+
     // ── Internal ─────────────────────────────────────────────────────────────
 
-    private void resetCountdown() {
+    private void pruneStaleEntries() {
+        long now = System.currentTimeMillis();
+        long queueCutoff = now - 180_000L;
+        queue.removeIf(e -> e.enqueuedAt < queueCutoff);
+        long matchCutoff = now - MATCH_RESULT_TTL_MS;
+        recentMatches.entrySet().removeIf(entry -> entry.getValue().matchedAtMs < matchCutoff);
+        if (queue.isEmpty()) {
+            cancelCountdown();
+        }
+    }
+
+    private MatchmakingSnapshot buildSnapshotLocked(String playerId, String matchedGameId) {
+        int pos = 0;
+        int playerPos = -1;
+        List<Map<String, String>> queuedPlayers = new ArrayList<>();
+        for (QueueEntry e : queue) {
+            pos++;
+            if (e.playerId.equals(playerId)) {
+                playerPos = pos;
+            }
+            Map<String, String> info = new HashMap<>();
+            info.put("playerId", e.playerId);
+            info.put("name", e.name);
+            info.put("avatarPic", e.avatarPic);
+            queuedPlayers.add(info);
+        }
+
+        boolean inQueue = playerPos > 0;
+        int remainingSec = 0;
+        if (countdownEndsAtMs > 0L) {
+            long diff = countdownEndsAtMs - System.currentTimeMillis();
+            remainingSec = diff > 0 ? (int) Math.ceil(diff / 1000.0) : 0;
+        }
+
+        return new MatchmakingSnapshot(
+                inQueue,
+                Math.max(0, playerPos),
+                queue.size(),
+                MAX_PLAYERS,
+                remainingSec,
+                queuedPlayers,
+                inQueue ? null : matchedGameId
+        );
+    }
+
+    private void startCountdown() {
         cancelCountdown();
+        countdownEndsAtMs = System.currentTimeMillis() + BOT_FILL_DELAY_SEC * 1000L;
         ScheduledFuture<?> task = scheduler.schedule(() -> {
             synchronized (lock) {
+                countdownTask.set(null);
+                countdownEndsAtMs = 0L;
                 if (!queue.isEmpty()) {
                     System.out.println("[MATCHMAKING] Bot-fill countdown expired. Creating match with " + queue.size() + " human(s) + bots.");
                     createMatch();
@@ -140,6 +217,7 @@ public class MatchmakingService {
     }
 
     private void cancelCountdown() {
+        countdownEndsAtMs = 0L;
         ScheduledFuture<?> existing = countdownTask.getAndSet(null);
         if (existing != null) {
             existing.cancel(false);
@@ -150,22 +228,24 @@ public class MatchmakingService {
      * Drains up to MAX_PLAYERS entries from the queue, creates a game, fills
      * remaining slots with AI bots, persists it, and notifies each human.
      */
-    private void createMatch() {
-        // Take up to MAX_PLAYERS humans
+    private String createMatch() {
         List<QueueEntry> participants = new ArrayList<>();
         while (!queue.isEmpty() && participants.size() < MAX_PLAYERS) {
             participants.add(queue.pollFirst());
         }
 
-        if (participants.isEmpty()) return;
+        if (participants.isEmpty()) return null;
 
-        // Create game
+        // If additional humans remain queued beyond 4, start a new countdown for them
+        if (!queue.isEmpty()) {
+            startCountdown();
+        }
+
         String gameId = UUID.randomUUID().toString().substring(0, 6).toUpperCase();
         Game game = gameEngine.createGame(gameId, 10);
         game.setMultiplayer(true);
         game.setGameMode("MATCHMAKING");
 
-        // Add human players and mark ready so matchmade games start immediately
         for (QueueEntry entry : participants) {
             try {
                 Player p = gameEngine.addPlayer(gameId, entry.playerId, entry.name, false, null, entry.avatar, entry.avatarPic);
@@ -177,7 +257,6 @@ public class MatchmakingService {
             }
         }
 
-        // Fill remaining slots with AI bots
         int botsNeeded = MAX_PLAYERS - participants.size();
         String[] botNames = { "Arun", "Priya", "Ravi", "Maya" };
         for (int i = 0; i < botsNeeded; i++) {
@@ -190,26 +269,42 @@ public class MatchmakingService {
             }
         }
 
-        // Start Round 1 right away so AFK players in lobby cannot stall matchmaking
         if (game.getPlayers().size() >= 2) {
             gameEngine.startNewGame(gameId);
         }
 
         gamePersistenceService.saveGame(game);
 
+        if (eventPublisher != null) {
+            eventPublisher.publishEvent(new MatchCreatedEvent(gameId));
+        }
+
         System.out.println("[MATCHMAKING] Match created: " + gameId + " | " + participants.size() + " human(s) + " + botsNeeded + " bot(s)");
 
-        // Notify each human player via WebSocket
+        long now = System.currentTimeMillis();
         for (QueueEntry entry : participants) {
+            recentMatches.put(entry.playerId, new MatchedEntry(gameId, now));
             Map<String, String> payload = new HashMap<>();
             payload.put("type", "MATCH_FOUND");
             payload.put("gameId", gameId);
             messagingTemplate.convertAndSend("/topic/matchmaking/" + entry.playerId, (Object) payload);
             System.out.println("[MATCHMAKING] Notified player: " + entry.playerId + " → game " + gameId);
         }
+
+        return gameId;
     }
 
     // ── Inner ─────────────────────────────────────────────────────────────────
+
+    public record MatchmakingSnapshot(
+            boolean inQueue,
+            int position,
+            int queueSize,
+            int maxPlayers,
+            int remainingSec,
+            List<Map<String, String>> players,
+            String matchedGameId
+    ) {}
 
     private static class QueueEntry {
         final String playerId;
@@ -224,6 +319,16 @@ public class MatchmakingService {
             this.avatar = avatar != null ? avatar : "none";
             this.avatarPic = avatarPic != null ? avatarPic : "none";
             this.enqueuedAt = System.currentTimeMillis();
+        }
+    }
+
+    private static class MatchedEntry {
+        final String gameId;
+        final long matchedAtMs;
+
+        MatchedEntry(String gameId, long matchedAtMs) {
+            this.gameId = gameId;
+            this.matchedAtMs = matchedAtMs;
         }
     }
 

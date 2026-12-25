@@ -40,64 +40,27 @@ export async function setupLocalNotifications(): Promise<void> {
     const shuffled = [...REMINDER_MESSAGES].sort(() => 0.5 - Math.random());
 
     // 4. Schedule five daily reminders
+    const slots = [
+      { id: 1, hour: 9, minute: 30 },
+      { id: 2, hour: 12, minute: 30 },
+      { id: 3, hour: 15, minute: 15 },
+      { id: 4, hour: 18, minute: 0 },
+      { id: 5, hour: 21, minute: 0 },
+    ];
+
     await LocalNotifications.schedule({
-      notifications: [
-        {
-          id: 1,
-          title: 'Five Cards',
-          body: shuffled[0],
-          smallIcon: 'ic_notification',
-          iconColor: '#EAB308',
-          schedule: {
-            on: { hour: 9, minute: 30 }, // Morning slot
-            repeats: true
-          }
+      notifications: slots.map((slot, index) => ({
+        id: slot.id,
+        title: 'Five Cards',
+        body: shuffled[index],
+        smallIcon: 'ic_notification',
+        largeIcon: 'ic_notification_large',
+        iconColor: '#FBBF24',
+        schedule: {
+          on: { hour: slot.hour, minute: slot.minute },
+          repeats: true,
         },
-        {
-          id: 2,
-          title: 'Five Cards',
-          body: shuffled[1],
-          smallIcon: 'ic_notification',
-          iconColor: '#EAB308',
-          schedule: {
-            on: { hour: 12, minute: 30 }, // Lunch hour slot
-            repeats: true
-          }
-        },
-        {
-          id: 3,
-          title: 'Five Cards',
-          body: shuffled[2],
-          smallIcon: 'ic_notification',
-          iconColor: '#EAB308',
-          schedule: {
-            on: { hour: 15, minute: 15 }, // Afternoon slot
-            repeats: true
-          }
-        },
-        {
-          id: 4,
-          title: 'Five Cards',
-          body: shuffled[3],
-          smallIcon: 'ic_notification',
-          iconColor: '#EAB308',
-          schedule: {
-            on: { hour: 18, minute: 0 }, // Evening slot
-            repeats: true
-          }
-        },
-        {
-          id: 5,
-          title: 'Five Cards',
-          body: shuffled[4],
-          smallIcon: 'ic_notification',
-          iconColor: '#EAB308',
-          schedule: {
-            on: { hour: 21, minute: 0 }, // bed/night slot
-            repeats: true
-          }
-        }
-      ]
+      })),
     });
 
     console.log('Local notifications scheduled successfully!');

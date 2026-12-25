@@ -4,10 +4,11 @@ import { isLowEndDevice } from '../utils/gameHelpers';
 import { savePersistentItem } from '../utils/persistentStorage';
 import { getLocalStats, resetLocalStats, saveLocalStats, getMatchHistory } from '../utils/statsSystem';
 import type { PlayerStats } from '../utils/statsSystem';
-import { hasUnclaimedDaily, getDailyState, equipShopItem } from '../utils/dailySystem';
+import { hasUnclaimedDaily, getDailyState, equipShopItem, initDailyState } from '../utils/dailySystem';
 import { soundEffects } from '../utils/soundEffects';
 import { hapticTap, hapticSelection } from '../utils/haptics';
 import { AvatarImage } from './AvatarImage';
+import { GameIcon, type GameIconName } from './GameIcon';
 
 const DailyPanel = lazy(() => import('./DailyPanel').then(m => ({ default: m.DailyPanel })));
 const ShopPanel = lazy(() => import('./ShopPanel').then(m => ({ default: m.ShopPanel })));
@@ -84,7 +85,7 @@ const CARTOON_AVATARS = [
 ];
 
 const TABLE_FELTS = [
-  { id: 'emerald_green', name: 'Emerald Green', description: 'Classic casino velvet felt background' },
+  { id: 'emerald_green', name: 'Emerald Green', description: 'Classic velvet card-table felt background' },
   { id: 'royal_blue', name: 'Royal Blue', description: 'Deep prestige royal blue felt background' },
   { id: 'cyber_purple', name: 'Cyber Purple', description: 'Vibrant neon purple futuristic felt background' },
 ];
@@ -116,7 +117,7 @@ const WinRateSparkline: React.FC = () => {
         padding: '16px', background: 'rgba(255,255,255,0.01)', border: '1px dashed rgba(255,255,255,0.1)',
         borderRadius: '12px', marginTop: '16px', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', minHeight: '100px'
       }}>
-        <span style={{ fontSize: '1.5rem', marginBottom: '6px' }}>📈</span>
+        <span style={{ display: 'inline-flex', marginBottom: '6px' }}><GameIcon name="chart-up" size={24} /></span>
         <span style={{ fontSize: '0.78rem', color: 'var(--color-text-muted)', textAlign: 'center', maxWidth: '200px', lineHeight: 1.4 }}>
           Play 2 or more matches to view your win rate trend sparkline!
         </span>
@@ -157,8 +158,8 @@ const WinRateSparkline: React.FC = () => {
       borderRadius: '12px', marginTop: '16px', display: 'flex', flexDirection: 'column', gap: '8px'
     }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--color-text-muted)', fontWeight: 800 }}>
-          📈 Win Rate Trend
+        <span style={{ fontSize: '0.72rem', textTransform: 'uppercase', letterSpacing: '0.5px', color: 'var(--color-text-muted)', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+          <GameIcon name="chart-up" size={14} /> Win Rate Trend
         </span>
         <span style={{ fontSize: '0.8rem', fontWeight: 800, color: isUp ? 'var(--color-green)' : 'var(--color-red)', display: 'flex', alignItems: 'center', gap: '3px' }}>
           {isUp ? '▲' : '▼'} {Math.round(currentWinRate)}%
@@ -227,19 +228,19 @@ export const MainMenu: React.FC<MainMenuProps> = ({
   const [activeTab, setActiveTab] = useState<'main' | 'me'>('main');
   const [showResetConfirm, setShowResetConfirm] = useState<boolean>(false);
 
-  const getPlayerTier = (wins: number) => {
+  const getPlayerTier = (wins: number): { icon: GameIconName; title: string; color: string; glow: string } => {
     if (wins >= 100) {
-      return { title: '👑 Five Cards Legend', color: 'var(--color-gold)', glow: '0 0 8px var(--color-gold-glow)' };
+      return { icon: 'crown', title: 'Five Cards Legend', color: 'var(--color-gold)', glow: '0 0 8px var(--color-gold-glow)' };
     } else if (wins >= 50) {
-      return { title: '💎 Grandmaster', color: '#c084fc', glow: '0 0 8px rgba(192, 132, 252, 0.5)' };
+      return { icon: 'diamond', title: 'Grandmaster', color: '#c084fc', glow: '0 0 8px rgba(192, 132, 252, 0.5)' };
     } else if (wins >= 25) {
-      return { title: '🏆 Master Tactician', color: 'var(--color-cyan)', glow: '0 0 8px var(--color-cyan-glow)' };
+      return { icon: 'trophy', title: 'Master Tactician', color: 'var(--color-cyan)', glow: '0 0 8px var(--color-cyan-glow)' };
     } else if (wins >= 10) {
-      return { title: '✨ Elite Challenger', color: '#fbbf24', glow: '0 0 8px rgba(251, 191, 36, 0.4)' };
+      return { icon: 'sparkles', title: 'Elite Challenger', color: '#fbbf24', glow: '0 0 8px rgba(251, 191, 36, 0.4)' };
     } else if (wins >= 3) {
-      return { title: '🛡️ Rising Star', color: '#cbd5e1', glow: 'none' };
+      return { icon: 'shield', title: 'Rising Star', color: '#cbd5e1', glow: 'none' };
     } else {
-      return { title: '🌱 Rookie Competitor', color: '#94a3b8', glow: 'none' };
+      return { icon: 'seedling', title: 'Rookie Competitor', color: '#94a3b8', glow: 'none' };
     }
   };
 
@@ -264,8 +265,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         setBatterySaverEnabled(savedBat !== null ? savedBat === 'true' : isLowEndDevice());
       }
       if (v === 'main') {
+        initDailyState();
         setHasDailyNotif(hasUnclaimedDaily());
-
+        setCoins(getDailyState().coins);
         setSelectedAvatarPic(localStorage.getItem('selected_avatar_pic') || 'none');
       }
       if (v === 'online-create') {
@@ -287,6 +289,23 @@ export const MainMenu: React.FC<MainMenuProps> = ({
     setSelectedAvatarPic(localStorage.getItem('selected_avatar_pic') || 'none');
     setCoins(getDailyState().coins);
   };
+
+  React.useEffect(() => {
+    const syncDaily = () => {
+      const ds = initDailyState();
+      setCoins(ds.coins);
+      setHasDailyNotif(hasUnclaimedDaily());
+    };
+    syncDaily();
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        syncDaily();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => document.removeEventListener('visibilitychange', handleVisibility);
+  }, []);
 
   React.useEffect(() => {
     if (onRegisterBackButton) {
@@ -397,7 +416,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
       {view !== 'daily' && view !== 'shop' && view !== 'settings' && view !== 'stats' && view !== 'history' && view !== 'rules' && view !== 'privacy' && view !== 'edit-profile' && !(view === 'main' && activeTab === 'me') && (
         <div className="mm-global-coins">
           <div className="daily-coins-pill" style={{ background: 'rgba(251,191,36,0.08)' }}>
-            <span>🪙</span>
+            <GameIcon name="coin" size={16} />
             <span className="daily-coins-val">{coins.toLocaleString()}</span>
           </div>
         </div>
@@ -411,7 +430,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             onClick={() => navigate('settings')}
             title="Settings"
           >
-            ⚙️
+            <GameIcon name="settings" size={20} />
           </button>
         </div>
       )}
@@ -432,7 +451,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   <span className="mm-avatar-crest" style={{ fontSize: '2rem', fontWeight: 900, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', width: '100%', height: '100%' }}>
                     <AvatarImage picId={selectedAvatarPic} name={playerName || stats.name || 'Player'} className="mm-avatar-img" />
                   </span>
-                  {stats.winStreakCurrent >= 2 && <span className="mm-avatar-streak">🔥</span>}
+                  {stats.winStreakCurrent >= 2 && <span className="mm-avatar-streak"><GameIcon name="flame" size={13} /></span>}
                 </div>
 
                 {/* Player info */}
@@ -444,11 +463,14 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     title="Edit Profile"
                     style={{ background: 'none', border: 'none', color: 'var(--color-cyan)', cursor: 'pointer', fontSize: '1rem', padding: '4px', display: 'flex', alignItems: 'center', transition: 'transform 0.15s ease' }}
                   >
-                    ✏️
+                    <GameIcon name="edit" size={14} />
                   </button>
                 </div>
                 <div className="mm-profile-mmr" style={{ marginBottom: '14px', textTransform: 'uppercase', letterSpacing: '0.5px', color: tier.color, textShadow: tier.glow, fontWeight: 800 }}>
-                  {tier.title}
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', justifyContent: 'center' }}>
+                    <GameIcon name={tier.icon} size={14} color={tier.color} />
+                    <span>{tier.title}</span>
+                  </span>
                 </div>
 
 
@@ -467,7 +489,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   </div>
                   {stats.winStreakCurrent >= 2 && (
                     <div className="mm-stat-chip">
-                      <span className="mm-stat-val" style={{ color: '#f97316' }}>🔥{stats.winStreakCurrent}</span>
+                      <span className="mm-stat-val" style={{ color: '#f97316', display: 'inline-flex', alignItems: 'center', gap: '3px', justifyContent: 'center' }}><GameIcon name="flame" size={14} />{stats.winStreakCurrent}</span>
                       <span className="mm-stat-key">Streak</span>
                     </div>
                   )}
@@ -479,7 +501,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     className="mm-me-menu-item" 
                     onClick={() => navigate('edit-profile')}
                   >
-                    <span className="mm-me-menu-icon">✏️</span>
+                    <span className="mm-me-menu-icon"><GameIcon name="edit" size={18} /></span>
                     <span className="mm-me-menu-label">Edit Profile</span>
                     <span className="mm-me-menu-arrow">›</span>
                   </button>
@@ -488,7 +510,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     className="mm-me-menu-item" 
                     onClick={() => navigate('stats')}
                   >
-                    <span className="mm-me-menu-icon">📊</span>
+                    <span className="mm-me-menu-icon"><GameIcon name="stats" size={18} /></span>
                     <span className="mm-me-menu-label">Stats</span>
                     <span className="mm-me-menu-arrow">›</span>
                   </button>
@@ -497,7 +519,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     className="mm-me-menu-item" 
                     onClick={() => navigate('history')}
                   >
-                    <span className="mm-me-menu-icon">🕒</span>
+                    <span className="mm-me-menu-icon"><GameIcon name="history" size={18} /></span>
                     <span className="mm-me-menu-label">Match History</span>
                     <span className="mm-me-menu-arrow">›</span>
                   </button>
@@ -506,7 +528,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     className="mm-me-menu-item" 
                     onClick={() => navigate('rules')}
                   >
-                    <span className="mm-me-menu-icon">📜</span>
+                    <span className="mm-me-menu-icon"><GameIcon name="scroll" size={18} /></span>
                     <span className="mm-me-menu-label">Game Rules</span>
                     <span className="mm-me-menu-arrow">›</span>
                   </button>
@@ -519,9 +541,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 {/* Logo */}
                 <div className="mm-logo-block">
                   <div className="mm-logo-cards">
-                    <div className="mm-logo-card c1">🂠</div>
+                    <div className="mm-logo-card c1"><GameIcon name="cards" size="0.85em" /></div>
                     <div className="mm-logo-card c2">5</div>
-                    <div className="mm-logo-card c3">🂠</div>
+                    <div className="mm-logo-card c3"><GameIcon name="cards" size="0.85em" /></div>
                   </div>
                   <h1 className="mm-title">5 Cards</h1>
                   <p className="mm-tagline">Traditional Indian Card Game</p>
@@ -530,7 +552,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 {/* Action buttons */}
                 <div className="mm-action-grid">
                   <button className="mm-action-btn primary" onClick={() => navigate('offline')}>
-                    <span className="mm-action-icon">🤖</span>
+                    <span className="mm-action-icon"><GameIcon name="bot" size={26} /></span>
                     <div className="mm-action-text">
                       <span className="mm-action-title">Play vs AI</span>
                       <span className="mm-action-desc">Single player vs bots</span>
@@ -539,7 +561,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   </button>
 
                   <button className="mm-action-btn secondary" onClick={() => navigate('multiplayer')}>
-                    <span className="mm-action-icon">🌐</span>
+                    <span className="mm-action-icon"><GameIcon name="globe" size={26} /></span>
                     <div className="mm-action-text">
                       <span className="mm-action-title">Multiplayer</span>
                       <span className="mm-action-desc">Global match or private room</span>
@@ -548,7 +570,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                   </button>
 
                   <button className="mm-action-btn ghost" onClick={onShowTutorial}>
-                    <span className="mm-action-icon">📖</span>
+                    <span className="mm-action-icon"><GameIcon name="book" size={26} /></span>
                     <div className="mm-action-text">
                       <span className="mm-action-title">How to Play</span>
                       <span className="mm-action-desc">Learn the rules</span>
@@ -567,7 +589,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           <div className="mm-form-panel glass-panel">
             <button className="mm-back-btn" onClick={() => navigate('main')}>← Back</button>
             <div className="mm-form-header">
-              <span className="mm-form-icon">🤖</span>
+              <span className="mm-form-icon"><GameIcon name="bot" size={34} /></span>
               <h2 className="mm-form-title">Play vs AI</h2>
               <p className="mm-form-desc">Set up your offline game</p>
             </div>
@@ -624,14 +646,17 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     className={`mm-chip ${maxRounds === r ? 'active' : ''}`}
                     onClick={() => setMaxRounds(r)}
                   >
-                    {r}{r === 3 ? ' ⚡' : ''}
+                    {r}{r === 3 ? <> <GameIcon name="bolt" size={13} /></> : null}
                   </button>
                 ))}
               </PickerRow>
             </div>
 
             <button className="mm-cta-btn" onClick={handleStartOffline} disabled={!playerName.trim()}>
-              Start Game 🚀
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', justifyContent: 'center' }}>
+                <span>Start Game</span>
+                <GameIcon name="rocket" size={16} />
+              </span>
             </button>
           </div>
         )}
@@ -659,27 +684,12 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           <div className="mm-form-panel glass-panel">
             <button className="mm-back-btn" onClick={() => navigate('multiplayer')}>← Back</button>
             <div className="mm-form-header">
-              <span className="mm-form-icon">🏠</span>
+              <span className="mm-form-icon"><GameIcon name="home" size={34} /></span>
               <h2 className="mm-form-title">Create Room</h2>
               <p className="mm-form-desc">Choose your game settings</p>
             </div>
 
             <div className="mm-form-body">
-              <PickerRow label="AI Difficulty">
-                {(['EASY', 'MEDIUM', 'HARD'] as const).map(lvl => (
-                  <button
-                    key={lvl}
-                    className={`mm-chip ${aiLevel === lvl ? 'active' : ''}`}
-                    onClick={() => {
-                      hapticSelection();
-                      setAiLevel(lvl);
-                    }}
-                  >
-                    {lvl === 'EASY' ? 'Easy' : lvl === 'MEDIUM' ? 'Medium' : 'Hard'}
-                  </button>
-                ))}
-              </PickerRow>
-
               <PickerRow label="Rounds">
                 {([3, 10, 20, 30] as const).map(r => (
                   <button
@@ -687,14 +697,17 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     className={`mm-chip ${maxRounds === r ? 'active' : ''}`}
                     onClick={() => setMaxRounds(r)}
                   >
-                    {r}{r === 3 ? ' ⚡' : ''}
+                    {r}{r === 3 ? <> <GameIcon name="bolt" size={13} /></> : null}
                   </button>
                 ))}
               </PickerRow>
             </div>
 
             <button className="mm-cta-btn" onClick={handleCreateOnline}>
-              Create &amp; Join Lobby 🎮
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', justifyContent: 'center' }}>
+                <span>Create &amp; Join Lobby</span>
+                <GameIcon name="gamepad" size={17} />
+              </span>
             </button>
           </div>
         )}
@@ -704,7 +717,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           <div className="mm-form-panel glass-panel">
             <button className="mm-back-btn" onClick={() => navigate('multiplayer')}>← Back</button>
             <div className="mm-form-header">
-              <span className="mm-form-icon">🔑</span>
+              <span className="mm-form-icon"><GameIcon name="key" size={34} /></span>
               <h2 className="mm-form-title">Join Room</h2>
               <p className="mm-form-desc">Enter the 6-character room code</p>
             </div>
@@ -725,10 +738,16 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
             <div className="mm-spectate-buttons-container" style={{ display: 'flex', gap: '12px', width: '100%', marginTop: '16px' }}>
               <button className="mm-cta-btn mm-btn-spectate" style={{ flex: 1, margin: 0, backgroundColor: 'rgba(0,255,240,0.05)', border: '2px solid var(--color-cyan)', color: 'var(--color-cyan)', boxShadow: '0 0 10px rgba(0,255,240,0.1)' }} onClick={handleSpectateOnline} disabled={roomId.length < 4}>
-                Spectate 👁️
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'center' }}>
+                  <span>Spectate</span>
+                  <GameIcon name="eye" size={16} />
+                </span>
               </button>
               <button className="mm-cta-btn" style={{ flex: 1, margin: 0 }} onClick={handleJoinOnline} disabled={roomId.length < 4}>
-                Join Room 🚀
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'center' }}>
+                  <span>Join Room</span>
+                  <GameIcon name="rocket" size={16} />
+                </span>
               </button>
             </div>
 
@@ -739,46 +758,46 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           <div className="mm-form-panel glass-panel">
             <button className="mm-back-btn" onClick={() => navigate('main')}>← Back</button>
             <div className="mm-form-header" style={{ marginBottom: '20px' }}>
-              <span className="mm-form-icon">⚙️</span>
+              <span className="mm-form-icon"><GameIcon name="settings" size={34} /></span>
               <h2 className="mm-form-title">Settings</h2>
             </div>
 
             <div className="mm-settings-list">
               <div className="mm-setting-row">
                 <div className="mm-setting-info">
-                  <span className="mm-setting-name">🔊 Sound Effects</span>
+                  <span className="mm-setting-name" style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}><GameIcon name="sound" size={16} /> Sound Effects</span>
                 </div>
-                <Toggle id="snd" checked={soundEnabled} onChange={setSoundEnabled} />
+                <Toggle id="snd" checked={soundEnabled} onChange={(v) => { setSoundEnabled(v); savePersistentItem('soundEnabled', v ? 'true' : 'false'); }} />
               </div>
               <div className="mm-setting-row">
                 <div className="mm-setting-info">
-                  <span className="mm-setting-name">📳 Vibration</span>
+                  <span className="mm-setting-name" style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}><GameIcon name="vibrate" size={16} /> Vibration</span>
                 </div>
-                <Toggle id="vib" checked={vibrationEnabled} onChange={setVibrationEnabled} />
+                <Toggle id="vib" checked={vibrationEnabled} onChange={(v) => { setVibrationEnabled(v); savePersistentItem('vibrationEnabled', v ? 'true' : 'false'); }} />
               </div>
               <div className="mm-setting-row">
                 <div className="mm-setting-info">
-                  <span className="mm-setting-name">🔋 Battery Saver</span>
+                  <span className="mm-setting-name" style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}><GameIcon name="battery" size={16} /> Battery Saver</span>
                   <span className="mm-setting-hint">Reduces animations</span>
                 </div>
-                <Toggle id="bat" checked={batterySaverEnabled} onChange={setBatterySaverEnabled} />
+                <Toggle id="bat" checked={batterySaverEnabled} onChange={(v) => { setBatterySaverEnabled(v); savePersistentItem('batterySaverEnabled', v ? 'true' : 'false'); document.body.classList.toggle('battery-saver', v); }} />
               </div>
               <div className="mm-setting-row">
                 <div className="mm-setting-info">
-                  <span className="mm-setting-name">✨ Card Glow Effects</span>
+                  <span className="mm-setting-name" style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}><GameIcon name="sparkles" size={16} /> Card Glow Effects</span>
                   <span className="mm-setting-hint">Glow for Jokers and matches</span>
                 </div>
-                <Toggle id="glw" checked={cardGlowEnabled} onChange={setCardGlowEnabled} />
+                <Toggle id="glw" checked={cardGlowEnabled} onChange={(v) => { setCardGlowEnabled(v); savePersistentItem('cardGlowEnabled', v ? 'true' : 'false'); localStorage.setItem('cardGlowEnabled', v ? 'true' : 'false'); }} />
               </div>
               <div className="mm-setting-row">
                 <div className="mm-setting-info">
-                  <span className="mm-setting-name">📖 Tutorial</span>
+                  <span className="mm-setting-name" style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}><GameIcon name="book" size={16} /> Tutorial</span>
                 </div>
                 <button className="mm-mini-btn" onClick={onShowTutorial}>Show Guide</button>
               </div>
               <div className="mm-setting-row">
                 <div className="mm-setting-info">
-                  <span className="mm-setting-name">🔒 Privacy Policy</span>
+                  <span className="mm-setting-name" style={{ display: 'inline-flex', alignItems: 'center', gap: '7px' }}><GameIcon name="lock" size={16} /> Privacy Policy</span>
                   <span className="mm-setting-hint">Data, permissions &amp; security</span>
                 </div>
                 <button className="mm-mini-btn" onClick={() => navigate('privacy')}>View</button>
@@ -786,7 +805,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             </div>
 
             <button className="mm-cta-btn" style={{ marginTop: '24px' }} onClick={handleSaveSettings}>
-              Save Settings ✓
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'center' }}>
+                <span>Save Settings</span>
+                <GameIcon name="check" size={16} />
+              </span>
             </button>
           </div>
         )}
@@ -795,30 +817,30 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         {view === 'privacy' && (
           <div className="mm-rules-panel glass-panel" style={{ width: 'min(600px, 96vw)', maxHeight: 'calc(100dvh - 40px)', flex: 'none', margin: 'auto' }}>
             <button className="mm-back-btn" onClick={() => navigate('settings')} style={{ marginBottom: '16px' }}>← Back</button>
-            <h3 className="mm-rules-title">🔒 Privacy Policy</h3>
+            <h3 className="mm-rules-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}><GameIcon name="lock" size={20} /> Privacy Policy</h3>
             <div className="mm-rules-scroll">
               <div className="mm-rule-block">
-                <div className="mm-rule-heading">📱 Overview</div>
+                <div className="mm-rule-heading" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><GameIcon name="shield" size={16} /> Overview</div>
                 <p>Five Cards (<code>com.yuvina.app</code>) respects your privacy. This policy explains what gameplay data and device permissions the app uses.</p>
               </div>
               <div className="mm-rule-block">
-                <div className="mm-rule-heading">👤 Profile &amp; Game Statistics</div>
+                <div className="mm-rule-heading" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><GameIcon name="user" size={16} /> Profile &amp; Game Statistics</div>
                 <p>Your chosen display name, generated player ID, match history, win streaks, daily progress, and cosmetic unlocks are stored locally on your device and synced over HTTPS to preserve your statistics.</p>
               </div>
               <div className="mm-rule-block">
-                <div className="mm-rule-heading">🌐 Multiplayer &amp; Chat</div>
+                <div className="mm-rule-heading" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><GameIcon name="globe" size={16} /> Multiplayer &amp; Chat</div>
                 <p>When playing online, room codes, card actions, emoji reactions, and in-game chat messages are transmitted over encrypted WebSocket/HTTPS connections only to coordinate active matches.</p>
               </div>
               <div className="mm-rule-block">
-                <div className="mm-rule-heading">🎙️ Voice Chat (Microphone)</div>
+                <div className="mm-rule-heading" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><GameIcon name="megaphone" size={16} /> Voice Chat (Microphone)</div>
                 <p>Microphone access is strictly optional and used only for peer-to-peer WebRTC voice chat when you enable or unmute voice inside a multiplayer match. Audio is never recorded or stored on our servers.</p>
               </div>
               <div className="mm-rule-block">
-                <div className="mm-rule-heading">🔔 Notifications &amp; No Ads</div>
+                <div className="mm-rule-heading" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><GameIcon name="bell" size={16} /> Notifications &amp; No Ads</div>
                 <p>Optional daily play reminders are scheduled locally on your device. Five Cards contains no third-party ad networks and never sells your data.</p>
               </div>
               <div className="mm-rule-block">
-                <div className="mm-rule-heading">🗑️ Your Control</div>
+                <div className="mm-rule-heading" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><GameIcon name="trash" size={16} /> Your Control</div>
                 <p>You can clear local statistics and match history anytime in <strong>Me → Statistics → Reset Statistics</strong>, or uninstall the app to remove all local data.</p>
               </div>
             </div>
@@ -829,30 +851,30 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         {view === 'rules' && (
           <div className="mm-rules-panel glass-panel" style={{ width: 'min(600px, 96vw)', maxHeight: 'calc(100vh - 40px)', flex: 'none', margin: 'auto' }}>
             <button className="mm-back-btn" onClick={() => navigate('main')} style={{ marginBottom: '16px' }}>← Back</button>
-            <h3 className="mm-rules-title">📜 Game Rules</h3>
+            <h3 className="mm-rules-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}><GameIcon name="scroll" size={20} /> Game Rules</h3>
             <div className="mm-rules-scroll">
               <div className="mm-rule-block">
-                <div className="mm-rule-heading">🎯 Objective</div>
+                <div className="mm-rule-heading" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><GameIcon name="target" size={16} /> Objective</div>
                 <p>Minimize the points in your hand. The player with the lowest total score at the end of all rounds wins.</p>
               </div>
               <div className="mm-rule-block">
-                <div className="mm-rule-heading">🃏 Joker System</div>
+                <div className="mm-rule-heading" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><GameIcon name="joker" size={16} /> Joker System</div>
                 <p>A card is revealed at the start of each round — its rank becomes the <strong>Joker Rank</strong>. All cards of that rank + 2 printed Jokers are worth <strong>0 points</strong>.</p>
               </div>
               <div className="mm-rule-block">
-                <div className="mm-rule-heading">🔢 Card Values</div>
+                <div className="mm-rule-heading" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><GameIcon name="cards" size={16} /> Card Values</div>
                 <p>Jokers = 0 pts · Aces = 1 pt · Numbers 2-10 = face value · J/Q/K = 11/12/13 pts</p>
               </div>
               <div className="mm-rule-block">
-                <div className="mm-rule-heading">🔄 Turn Actions</div>
+                <div className="mm-rule-heading" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><GameIcon name="refresh" size={16} /> Turn Actions</div>
                 <p>On your turn: either declare "5 Cards" (Tick) at the start, or discard one or more cards of the same rank and draw one from the pile.</p>
               </div>
               <div className="mm-rule-block">
-                <div className="mm-rule-heading">⚡ Matching Rule</div>
+                <div className="mm-rule-heading" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><GameIcon name="bolt" size={16} /> Matching Rule</div>
                 <p>If your discarded card's rank matches the top of the discard pile, you skip drawing — your hand shrinks!</p>
               </div>
               <div className="mm-rule-block">
-                <div className="mm-rule-heading">📢 Declaring Tick</div>
+                <div className="mm-rule-heading" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><GameIcon name="megaphone" size={16} /> Declaring Tick</div>
                 <p><strong>Correct:</strong> Lowest hand = 0 pts. <strong>Wrong:</strong> 80-point penalty for you, 0 pts for the actual lowest player.</p>
               </div>
             </div>
@@ -866,7 +888,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             <div className="mm-stats-page-header">
               <button className="mm-back-btn mm-stats-back" onClick={() => navigate('main')}>← Back</button>
               <div className="mm-stats-page-title-wrap">
-                <span className="mm-stats-page-icon">📊</span>
+                <span className="mm-stats-page-icon"><GameIcon name="stats" size={22} /></span>
                 <h2 className="mm-stats-page-title">Statistics</h2>
               </div>
               <div style={{ width: 60 }} />
@@ -902,16 +924,16 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
               {/* Win Rate Sparkline */}
               <div className="mm-stats-section-card">
-                <div className="mm-stats-section-label">📈 Performance Trend</div>
+                <div className="mm-stats-section-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><GameIcon name="chart-up" size={15} /> Performance Trend</div>
                 <WinRateSparkline />
               </div>
 
               {/* Mode Split */}
-              <div className="mm-stats-section-label-standalone">🎮 Mode Statistics</div>
+              <div className="mm-stats-section-label-standalone" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><GameIcon name="gamepad" size={15} /> Mode Statistics</div>
               <div className="mm-stats-mode-row">
                 <div className="mm-stats-mode-card">
                   <div className="mm-stats-mode-header">
-                    <span className="mm-stats-mode-icon">🤖</span>
+                    <span className="mm-stats-mode-icon"><GameIcon name="bot" size={20} /></span>
                     <span className="mm-stats-mode-name">Vs AI</span>
                   </div>
                   <div className="mm-stats-mode-rows">
@@ -922,7 +944,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 </div>
                 <div className="mm-stats-mode-card">
                   <div className="mm-stats-mode-header">
-                    <span className="mm-stats-mode-icon">🌐</span>
+                    <span className="mm-stats-mode-icon"><GameIcon name="globe" size={20} /></span>
                     <span className="mm-stats-mode-name">Multiplayer</span>
                   </div>
                   <div className="mm-stats-mode-rows">
@@ -935,7 +957,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
               {/* Declare Accuracy */}
               <div className="mm-stats-section-card">
-                <div className="mm-stats-section-label">🎯 Declare (Tick) Accuracy</div>
+                <div className="mm-stats-section-label" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><GameIcon name="target" size={15} /> Declare (Tick) Accuracy</div>
                 <div className="mm-stats-accuracy-box">
                   <div className="mm-stats-accuracy-chart-wrap">
                     <div className="mm-stats-accuracy-val">
@@ -966,27 +988,27 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               </div>
 
               {/* Scoring Records */}
-              <div className="mm-stats-section-label-standalone">🏆 Scoring &amp; Records</div>
+              <div className="mm-stats-section-label-standalone" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><GameIcon name="trophy" size={15} /> Scoring &amp; Records</div>
               <div className="mm-stats-records-grid">
                 <div className="mm-stats-record-tile">
-                  <span className="mm-stats-record-icon">📉</span>
+                  <span className="mm-stats-record-icon"><GameIcon name="chart-down" size={22} /></span>
                   <span className="mm-stats-record-val cyan">{stats.roundsPlayed > 0 ? stats.lowestRoundScore : '—'}</span>
                   <span className="mm-stats-record-key">Lowest Round</span>
                 </div>
                 <div className="mm-stats-record-tile">
-                  <span className="mm-stats-record-icon">📈</span>
+                  <span className="mm-stats-record-icon"><GameIcon name="chart-up" size={22} /></span>
                   <span className="mm-stats-record-val orange">{stats.roundsPlayed > 0 ? stats.highestRoundScore : '—'}</span>
                   <span className="mm-stats-record-key">Highest Round</span>
                 </div>
                 <div className="mm-stats-record-tile">
-                  <span className="mm-stats-record-icon">⚖️</span>
+                  <span className="mm-stats-record-icon"><GameIcon name="scale" size={22} /></span>
                   <span className="mm-stats-record-val gold">
                     {stats.roundsPlayed > 0 ? (stats.totalPointsScored / stats.roundsPlayed).toFixed(1) : '—'}
                   </span>
                   <span className="mm-stats-record-key">Avg Round</span>
                 </div>
                 <div className="mm-stats-record-tile">
-                  <span className="mm-stats-record-icon">🔁</span>
+                  <span className="mm-stats-record-icon"><GameIcon name="refresh" size={22} /></span>
                   <span className="mm-stats-record-val">{stats.roundsPlayed}</span>
                   <span className="mm-stats-record-key">Total Rounds</span>
                 </div>
@@ -1001,7 +1023,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                     setShowResetConfirm(true);
                   }}
                 >
-                  🗑️ Reset Statistics
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', justifyContent: 'center' }}><GameIcon name="trash" size={15} /> Reset Statistics</span>
                 </button>
               </div>
 
@@ -1016,7 +1038,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
             <div className="mm-form-panel glass-panel mm-stats-left">
               <button className="mm-back-btn" onClick={() => navigate('main')}>← Back</button>
               <div className="mm-form-header" style={{ marginBottom: '20px' }}>
-                <span className="mm-form-icon">🕒</span>
+                <span className="mm-form-icon"><GameIcon name="history" size={34} /></span>
                 <h2 className="mm-form-title">History</h2>
                 <p className="mm-form-desc">Recent battle logs</p>
               </div>
@@ -1044,14 +1066,14 @@ export const MainMenu: React.FC<MainMenuProps> = ({
 
             {/* Right Column: List of matches */}
             <div className="mm-stats-right glass-panel">
-              <h3 className="mm-stats-title">📜 Match History Log</h3>
+              <h3 className="mm-stats-title" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}><GameIcon name="scroll" size={18} /> Match History Log</h3>
               <div className="mm-stats-scroll">
                 {(() => {
                   const historyList = getMatchHistory();
                   if (historyList.length === 0) {
                     return (
                       <div className="glass-panel" style={{ padding: '30px', textAlign: 'center', background: 'rgba(255,255,255,0.01)', border: '1px dashed rgba(255,255,255,0.1)' }}>
-                        <span style={{ fontSize: '2.5rem', display: 'block', marginBottom: '12px' }}>🃏</span>
+                        <span style={{ display: 'flex', justifyContent: 'center', marginBottom: '12px' }}><GameIcon name="cards" size={38} /></span>
                         <h4 style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '6px', color: 'var(--color-text)' }}>No Matches Logged</h4>
                         <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', maxWidth: '280px', margin: '0 auto' }}>
                           Play a game against AI bots or online opponents to see your results tracked here!
@@ -1093,10 +1115,10 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                                 border: entry.isWin ? '1px solid rgba(52, 211, 153, 0.2)' : '1px solid rgba(255,255,255,0.06)'
                               }}
                             >
-                              {entry.isWin ? '🏆 Win (#1)' : `#${entry.placement} Place`}
+                              {entry.isWin ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}><GameIcon name="trophy" size={12} /> Win (#1)</span> : `#${entry.placement} Place`}
                             </span>
-                            <span style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.35)', fontWeight: 600 }}>
-                              {entry.isMultiplayer ? '🌐 Multiplayer' : '🤖 vs Bot'}
+                            <span style={{ fontSize: '0.8rem', color: 'rgba(255,255,255,0.35)', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                              {entry.isMultiplayer ? <><GameIcon name="globe" size={13} /> Multiplayer</> : <><GameIcon name="bot" size={13} /> vs Bot</>}
                             </span>
                           </div>
                           <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
@@ -1218,7 +1240,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
           <div className="mm-form-panel glass-panel" style={{ width: 'min(500px, 96vw)', maxHeight: 'calc(100vh - 70px)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             <button className="mm-back-btn" onClick={() => navigate('main')}>← Back</button>
             <div className="mm-form-header" style={{ marginBottom: '16px' }}>
-              <span className="mm-form-icon">✏️</span>
+              <span className="mm-form-icon"><GameIcon name="edit" size={34} /></span>
               <h2 className="mm-form-title">Edit Profile</h2>
               <p className="mm-form-desc">Customize your profile card & card themes</p>
             </div>
@@ -1301,7 +1323,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                           </div>
                         </div>
                         <span className="item-label">{item.name}</span>
-                        {!isUnlocked && <span className="lock-icon">🔒</span>}
+                        {!isUnlocked && <span className="lock-icon"><GameIcon name="lock" size={13} /></span>}
                       </div>
                     );
                   })}
@@ -1343,7 +1365,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                           <div style={{ position: 'absolute', inset: 0, opacity: 0.05, backgroundImage: 'radial-gradient(#ffffff 25%, transparent 25%), radial-gradient(#ffffff 25%, transparent 25%)', backgroundSize: '4px 4px', backgroundPosition: '0 0, 2px 2px', pointerEvents: 'none' }} />
                         </div>
                         <span className="item-label">{item.name}</span>
-                        {!isUnlocked && <span className="lock-icon">🔒</span>}
+                        {!isUnlocked && <span className="lock-icon"><GameIcon name="lock" size={13} /></span>}
                       </div>
                     );
                   })}

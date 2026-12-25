@@ -6,6 +6,8 @@ import com.game.tickgame.model.*;
 import com.game.tickgame.service.AiEngine;
 import com.game.tickgame.service.GameEngine;
 import com.game.tickgame.service.GamePersistenceService;
+import com.game.tickgame.service.MatchmakingService;
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.messaging.handler.annotation.DestinationVariable;
@@ -21,10 +23,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.*;
+import java.util.regex.Pattern;
 
 
 @Controller
 public class GameWebSocketController {
+
+    private static final Set<String> ALLOWED_REACTIONS = Set.of("😂", "😡", "😲", "👏", "🔥", "🎉");
+    private static final Pattern PROFANITY_PATTERN = Pattern.compile(
+            "(?i)\\b(fuck\\w*|shit\\w*|bitch\\w*|asshole\\w*|bastard\\w*|dick\\w*|cunt\\w*|slut\\w*|whore\\w*|nigg\\w*|fagg\\w*)\\b"
+    );
 
     @Autowired
     private SimpMessagingTemplate messagingTemplate;
@@ -47,49 +55,111 @@ public class GameWebSocketController {
     // Map to track active human turn timers
     private final ConcurrentHashMap<String, ScheduledFuture<?>> activeTurnTimers = new ConcurrentHashMap<>();
 
-    // Set to track connected player IDs
+    // Scoped keys: "{gameId}:{playerId}" so a player leaving one room cannot disrupt another
     private final Set<String> connectedPlayers = ConcurrentHashMap.newKeySet();
-
-    // Map to track active session IDs for each player to prevent disconnect/reconnect race conditions
     private final ConcurrentHashMap<String, String> activePlayerSessions = new ConcurrentHashMap<>();
+
+    @PostConstruct
+    public void init() {
+        gameEngine.setOnGameRemoved(this::cleanupGameResources);
+    }
+
+    @EventListener
+    public void onMatchCreated(MatchmakingService.MatchCreatedEvent event) {
+        if (event == null || event.gameId() == null) return;
+        Game game = gameEngine.getGame(event.gameId());
+        if (game == null) return;
+        synchronized (game) {
+            Round r = game.getCurrentRound();
+            if (r != null && !r.isRoundEnded() && game.getPlayers() != null && !game.getPlayers().isEmpty()) {
+                Player starter = game.getPlayers().get(r.getCurrentPlayerIndex());
+                if (starter != null) {
+                    if (starter.isAi()) {
+                        triggerAiTurnIfNecessary(event.gameId());
+                    } else {
+                        startTurnTimer(event.gameId(), starter.getId(), "DISCARD");
+                    }
+                }
+            }
+        }
+    }
+
+    private String connectionKey(String gameId, String playerId) {
+        return gameId + ":" + playerId;
+    }
+
+    private void cleanupGameResources(String gameId) {
+        if (gameId == null) return;
+        cancelTurnTimer(gameId);
+        activeAiGames.remove(gameId);
+        String prefix = gameId + ":";
+        connectedPlayers.removeIf(k -> k.startsWith(prefix));
+        activePlayerSessions.keySet().removeIf(k -> k.startsWith(prefix));
+    }
+
+    private String maskProfanity(String input) {
+        return PROFANITY_PATTERN.matcher(input).replaceAll(m -> "*".repeat(m.group().length()));
+    }
 
     @MessageMapping("/game/{gameId}/action")
     public void handleGameAction(@DestinationVariable String gameId, GameAction action, SimpMessageHeaderAccessor headerAccessor) {
-        if (headerAccessor.getSessionAttributes() != null) {
-            headerAccessor.getSessionAttributes().put("gameId", gameId);
-            headerAccessor.getSessionAttributes().put("playerId", action.getPlayerId());
+        if (gameId == null || action == null || action.getPlayerId() == null || action.getPlayerId().isBlank() || action.getType() == null) {
+            return;
         }
+
+        String type = action.getType();
+        String playerId = action.getPlayerId();
 
         Game game = gameEngine.getGame(gameId);
         if (game == null) {
             game = gamePersistenceService.loadGame(gameId);
-            if (game == null) return;
+            if (game == null) {
+                messagingTemplate.convertAndSend("/topic/game/" + gameId + "/player/" + playerId,
+                        (Object) Collections.singletonMap("error", "ROOM_NOT_FOUND"));
+                return;
+            }
         }
 
         synchronized (game) {
-            String type = action.getType();
-            String playerId = action.getPlayerId();
+            Player activePlayerUser = game.getPlayerById(playerId);
+            boolean isPlayer = activePlayerUser != null;
+            boolean isSpectator = game.getSpectators() != null && game.getSpectators().stream().anyMatch(s -> playerId.equals(s.getId()));
 
-            // Track that this player is connected
-            connectedPlayers.add(playerId);
+            if (!isPlayer && !isSpectator) {
+                if ("REJOIN".equals(type)) {
+                    messagingTemplate.convertAndSend("/topic/game/" + gameId + "/player/" + playerId,
+                            (Object) Map.of("kicked", true, "error", "You were removed from the match due to inactivity."));
+                } else if (!"LEAVE".equals(type)) {
+                    messagingTemplate.convertAndSend("/topic/game/" + gameId + "/player/" + playerId,
+                            (Object) Collections.singletonMap("error", "Spectators or non-participants cannot perform game actions."));
+                }
+                return;
+            }
+
+            if (headerAccessor.getSessionAttributes() != null) {
+                headerAccessor.getSessionAttributes().put("gameId", gameId);
+                headerAccessor.getSessionAttributes().put("playerId", playerId);
+            }
+
+            String connKey = connectionKey(gameId, playerId);
+            connectedPlayers.add(connKey);
             if (game.getDisconnectedPlayerIds() != null) {
                 game.getDisconnectedPlayerIds().remove(playerId);
             }
             String sessionId = headerAccessor.getSessionId();
             if (sessionId != null) {
-                activePlayerSessions.put(playerId, sessionId);
+                activePlayerSessions.put(connKey, sessionId);
             }
 
-            // Reset timeout count on manual activity
-            Player activePlayerUser = game.getPlayerById(playerId);
-            if (activePlayerUser != null) {
-                activePlayerUser.setTimeoutCount(0);
-            }
-
-            // Reject gameplay actions from spectators
-            boolean isPlayer = game.getPlayerById(playerId) != null;
             if (!isPlayer && !"REJOIN".equals(type) && !"LEAVE".equals(type)) {
-                throw new IllegalStateException("Spectators cannot perform game actions.");
+                messagingTemplate.convertAndSend("/topic/game/" + gameId + "/player/" + playerId,
+                        (Object) Collections.singletonMap("error", "Spectators cannot perform game actions."));
+                return;
+            }
+
+            // Reset timeout count on manual gameplay action
+            if (activePlayerUser != null && !"REJOIN".equals(type) && !"LEAVE".equals(type)) {
+                activePlayerUser.setTimeoutCount(0);
             }
 
             try {
@@ -97,27 +167,30 @@ public class GameWebSocketController {
                     case "READY":
                         Player player = game.getPlayerById(playerId);
                         if (player != null) {
-                            // Toggle ready state if the game is in lobby or round is completed
                             if (game.getStatus() == GameStatus.WAITING_FOR_PLAYERS || game.getStatus() == GameStatus.ROUND_OVER) {
                                 player.setReady(!player.isReady());
                             } else {
                                 player.setReady(true);
                             }
-                            
-                            // Check if all players are ready
+
                             boolean allReady = game.getPlayers().stream().allMatch(Player::isReady);
                             if (allReady && game.getPlayers().size() >= 2) {
                                 if (game.getStatus() == GameStatus.WAITING_FOR_PLAYERS) {
                                     gameEngine.startNewGame(gameId);
                                 } else if (game.getStatus() == GameStatus.ROUND_OVER) {
-                                    gameEngine.startNextRound(gameId);
+                                    if (game.getCurrentRoundNumber() >= game.getMaxRounds()) {
+                                        gameEngine.endGame(gameId);
+                                    } else {
+                                        gameEngine.startNextRound(gameId);
+                                    }
                                 }
 
-                                // Start turn timer for starting player
                                 Round r = game.getCurrentRound();
-                                if (r != null && !r.isRoundEnded()) {
+                                if (game.getStatus() == GameStatus.IN_PROGRESS && r != null && !r.isRoundEnded()) {
                                     Player startingPlayer = game.getPlayers().get(r.getCurrentPlayerIndex());
                                     startTurnTimer(gameId, startingPlayer.getId(), "DISCARD");
+                                } else {
+                                    cancelTurnTimer(gameId);
                                 }
                             }
                         }
@@ -126,7 +199,6 @@ public class GameWebSocketController {
                     case "DRAW":
                         gameEngine.drawCard(gameId, playerId, action.isFromDiscard());
                         autoEndTurnIfComplete(game, playerId);
-                        // Start timer for the next player (if human)
                         Round rDraw = game.getCurrentRound();
                         if (rDraw != null && !rDraw.isRoundEnded()) {
                             Player nextPlayer = game.getPlayers().get(rDraw.getCurrentPlayerIndex());
@@ -148,7 +220,6 @@ public class GameWebSocketController {
                         handlePostDiscardTimer(game, gameId, playerId);
                         break;
 
-
                     case "TICK":
                         gameEngine.declareTick(gameId, playerId);
                         cancelTurnTimer(gameId);
@@ -166,7 +237,6 @@ public class GameWebSocketController {
                         break;
 
                     case "REJOIN":
-                        // Start turn timer for active human player if not already scheduled
                         Round rRejoin = game.getCurrentRound();
                         if (rRejoin != null && !rRejoin.isRoundEnded() && game.getStatus() == GameStatus.IN_PROGRESS) {
                             Player activeP = game.getPlayers().get(rRejoin.getCurrentPlayerIndex());
@@ -178,6 +248,9 @@ public class GameWebSocketController {
                         break;
 
                     case "START":
+                        if (game.isMultiplayer() && game.getHostId() != null && !playerId.equals(game.getHostId())) {
+                            throw new IllegalStateException("Only the host can start the game.");
+                        }
                         gameEngine.startNewGame(gameId);
                         Round rStart = game.getCurrentRound();
                         if (rStart != null && !rStart.isRoundEnded()) {
@@ -187,8 +260,11 @@ public class GameWebSocketController {
                         break;
 
                     case "START_NEXT_ROUND":
-                        if (playerId.equals(game.getHostId())) {
-                            if (game.getStatus() == GameStatus.ROUND_OVER) {
+                        if (playerId.equals(game.getHostId()) && game.getStatus() == GameStatus.ROUND_OVER) {
+                            if (game.getCurrentRoundNumber() >= game.getMaxRounds()) {
+                                gameEngine.endGame(gameId);
+                                cancelTurnTimer(gameId);
+                            } else {
                                 gameEngine.startNextRound(gameId);
                                 Round rNext = game.getCurrentRound();
                                 if (rNext != null && !rNext.isRoundEnded()) {
@@ -200,24 +276,28 @@ public class GameWebSocketController {
                         break;
 
                     case "END_GAME":
+                        boolean isFinalRoundOver = game.getStatus() == GameStatus.ROUND_OVER && game.getCurrentRoundNumber() >= game.getMaxRounds();
+                        if (game.isMultiplayer() && !isFinalRoundOver && game.getHostId() != null && !playerId.equals(game.getHostId())) {
+                            throw new IllegalStateException("Only the host can end the game.");
+                        }
                         gameEngine.endGame(gameId);
                         cancelTurnTimer(gameId);
                         activeAiGames.remove(gameId);
                         break;
 
                     case "LEAVE":
-                        if (game.getPlayerById(playerId) != null) {
+                        if (isPlayer) {
                             handlePlayerLeave(gameId, playerId);
                         } else {
                             gameEngine.removeSpectator(gameId, playerId);
                         }
+                        if (gameEngine.getGame(gameId) == null) {
+                            return;
+                        }
                         break;
                 }
 
-                // Broadcast state updates
                 broadcastGameState(game);
-
-                // If game is active and current player is AI, trigger AI loop
                 triggerAiTurnIfNecessary(gameId);
 
             } catch (Exception e) {
@@ -230,23 +310,41 @@ public class GameWebSocketController {
 
     @MessageMapping("/game/{gameId}/reaction")
     public void handleReaction(@DestinationVariable String gameId, Map<String, String> payload) {
-        messagingTemplate.convertAndSend("/topic/game/" + gameId + "/reactions", payload);
+        if (payload == null || gameId == null) return;
+        String senderId = payload.get("playerId");
+        String emoji = payload.get("emoji");
+        if (senderId == null || emoji == null || !ALLOWED_REACTIONS.contains(emoji)) return;
+        Game game = gameEngine.getGame(gameId);
+        if (game == null || game.getPlayerById(senderId) == null) return;
+        messagingTemplate.convertAndSend("/topic/game/" + gameId + "/reactions", (Object) Map.of("playerId", senderId, "emoji", emoji));
     }
 
     @MessageMapping("/game/{gameId}/chat")
     public void handleChat(@DestinationVariable String gameId, Map<String, Object> payload) {
-        if (payload == null) return;
+        if (payload == null || gameId == null) return;
+        Object rawPlayerId = payload.get("playerId");
         Object rawMsg = payload.get("message");
-        if (rawMsg == null) return;
-        String text = rawMsg.toString().trim();
+        if (rawMsg == null || rawPlayerId == null) return;
+        String senderId = rawPlayerId.toString();
+        Game game = gameEngine.getGame(gameId);
+        if (game == null) return;
+
+        Player player = game.getPlayerById(senderId);
+        boolean isSpectator = game.getSpectators() != null && game.getSpectators().stream().anyMatch(s -> senderId.equals(s.getId()));
+        if (player == null && !isSpectator) return;
+
+        String text = rawMsg.toString().replaceAll("[\\p{Cntrl}&&[^\r\n\t]]", "").trim();
         if (text.isEmpty()) return;
         if (text.length() > 200) {
             text = text.substring(0, 200);
         }
+        text = maskProfanity(text);
+
+        String displayName = player != null ? player.getName() : payload.getOrDefault("playerName", "Spectator").toString();
         Map<String, Object> sanitized = new java.util.HashMap<>();
         sanitized.put("id", payload.getOrDefault("id", java.util.UUID.randomUUID().toString()));
-        sanitized.put("playerId", payload.getOrDefault("playerId", ""));
-        sanitized.put("playerName", payload.getOrDefault("playerName", "Player"));
+        sanitized.put("playerId", senderId);
+        sanitized.put("playerName", displayName);
         sanitized.put("message", text);
         sanitized.put("timestamp", System.currentTimeMillis());
         messagingTemplate.convertAndSend("/topic/game/" + gameId + "/chat", (Object) sanitized);
@@ -328,42 +426,40 @@ public class GameWebSocketController {
                 }
 
                 try {
-                    // Decide if AI should declare Tick at start of turn
-                    boolean declareTick = aiEngine.shouldDeclareTick(aiPlayer, game, round);
-                    if (declareTick) {
-                        gameEngine.declareTick(gameId, aiPlayerId);
-                        broadcastGameState(game);
+                    // If resumed mid-turn after a DB reload, continue from draw/end-turn instead of re-discarding
+                    if (!round.isHasDiscardedThisTurn()) {
+                        boolean declareTick = aiEngine.shouldDeclareTick(aiPlayer, game, round);
+                        if (declareTick) {
+                            gameEngine.declareTick(gameId, aiPlayerId);
+                            broadcastGameState(game);
 
-                        // Bot reacts to their own declare
-                        try {
-                            Map<String, String> reaction = Map.of(
-                                "playerId", aiPlayerId,
-                                "emoji", Math.random() > 0.5 ? "👏" : "😲"
-                            );
-                            messagingTemplate.convertAndSend("/topic/game/" + gameId + "/reactions", reaction);
-                        } catch (Exception re) {
-                            re.printStackTrace();
+                            try {
+                                Map<String, String> reaction = Map.of(
+                                    "playerId", aiPlayerId,
+                                    "emoji", Math.random() > 0.5 ? "👏" : "😲"
+                                );
+                                messagingTemplate.convertAndSend("/topic/game/" + gameId + "/reactions", reaction);
+                            } catch (Exception re) {
+                                re.printStackTrace();
+                            }
+
+                            activeAiGames.remove(gameId);
+                            triggerAiTurnIfNecessary(gameId);
+                            return;
                         }
 
-                        // AI turn complete
-                        activeAiGames.remove(gameId);
-                        triggerAiTurnIfNecessary(gameId);
-                        return;
-                    }
+                        List<Card> discardChoices = aiEngine.chooseCardsToDiscard(aiPlayer, round);
+                        if (discardChoices.size() > 1) {
+                            gameEngine.discardMultipleCards(gameId, aiPlayerId, discardChoices);
+                        } else if (!discardChoices.isEmpty()) {
+                            gameEngine.discardCard(gameId, aiPlayerId, discardChoices.get(0));
+                        }
+                        broadcastGameState(game);
 
-                    // Otherwise, play normally: Step 1: Discard card(s)
-                    List<Card> discardChoices = aiEngine.chooseCardsToDiscard(aiPlayer, round);
-                    if (discardChoices.size() > 1) {
-                        gameEngine.discardMultipleCards(gameId, aiPlayerId, discardChoices);
-                    } else if (!discardChoices.isEmpty()) {
-                        gameEngine.discardCard(gameId, aiPlayerId, discardChoices.get(0));
-                    }
-                    broadcastGameState(game);
-
-                    // If round ended immediately due to discard (0 cards left), terminate early
-                    if (round.isRoundEnded() || game.getStatus() != GameStatus.IN_PROGRESS) {
-                        activeAiGames.remove(gameId);
-                        return;
+                        if (round.isRoundEnded() || game.getStatus() != GameStatus.IN_PROGRESS) {
+                            activeAiGames.remove(gameId);
+                            return;
+                        }
                     }
 
                     // Check if AI needs to draw
@@ -521,47 +617,34 @@ public class GameWebSocketController {
     private void handleTimeout(String gameId, String playerId, String phase) {
         System.out.println("[TIMEOUT] handleTimeout triggered for game: " + gameId + ", player: " + playerId + ", phase: " + phase);
         Game game = gameEngine.getGame(gameId);
-        if (game == null) {
-            System.out.println("[TIMEOUT] Game not found");
-            return;
-        }
-        if (game.getStatus() != GameStatus.IN_PROGRESS) {
-            System.out.println("[TIMEOUT] Game is not IN_PROGRESS: " + game.getStatus());
+        if (game == null || game.getStatus() != GameStatus.IN_PROGRESS) {
+            cancelTurnTimer(gameId);
             return;
         }
 
         synchronized (game) {
             Round round = game.getCurrentRound();
-            if (round == null) {
-                System.out.println("[TIMEOUT] Current round is null");
-                return;
-            }
-            if (round.isRoundEnded()) {
-                System.out.println("[TIMEOUT] Round already ended");
+            if (round == null || round.isRoundEnded()) {
+                cancelTurnTimer(gameId);
                 return;
             }
 
             Player currentPlayer = game.getPlayers().get(round.getCurrentPlayerIndex());
-            if (currentPlayer == null) {
-                System.out.println("[TIMEOUT] Current player is null");
-                return;
-            }
-            if (!currentPlayer.getId().equals(playerId)) {
-                System.out.println("[TIMEOUT] Active player has changed. Active: " + currentPlayer.getId() + ", Expected: " + playerId);
+            if (currentPlayer == null || !currentPlayer.getId().equals(playerId)) {
                 return;
             }
 
             try {
-                System.out.println("[TIMEOUT] Processing timeout action for active player: " + currentPlayer.getName() + ", phase: " + phase);
-                
-                // Increment player's timeout count
-                currentPlayer.setTimeoutCount(currentPlayer.getTimeoutCount() + 1);
-                System.out.println("[TIMEOUT] Player " + currentPlayer.getName() + " timeout count: " + currentPlayer.getTimeoutCount());
+                // Only increment strike count on DISCARD phase so one slow turn does not double-strike (DISCARD -> DRAW)
+                if ("DISCARD".equals(phase)) {
+                    currentPlayer.setTimeoutCount(currentPlayer.getTimeoutCount() + 1);
+                    System.out.println("[TIMEOUT] Player " + currentPlayer.getName() + " timeout count: " + currentPlayer.getTimeoutCount());
 
-                if (currentPlayer.getTimeoutCount() >= 2) {
-                    System.out.println("[TIMEOUT] Kicking player " + currentPlayer.getName() + " due to inactivity");
-                    handlePlayerLeave(gameId, playerId);
-                    return;
+                    if (currentPlayer.getTimeoutCount() >= 2) {
+                        System.out.println("[TIMEOUT] Kicking player " + currentPlayer.getName() + " due to inactivity");
+                        handlePlayerLeave(gameId, playerId);
+                        return;
+                    }
                 }
 
                 if ("DISCARD".equals(phase)) {
@@ -644,11 +727,11 @@ public class GameWebSocketController {
             String playerId = (String) sessionAttributes.get("playerId");
 
             if (gameId != null && playerId != null && sessionId != null) {
-                // Only disconnect if the session that disconnected is the active one
-                String activeSession = activePlayerSessions.get(playerId);
+                String connKey = connectionKey(gameId, playerId);
+                String activeSession = activePlayerSessions.get(connKey);
                 if (sessionId.equals(activeSession)) {
-                    connectedPlayers.remove(playerId);
-                    activePlayerSessions.remove(playerId);
+                    connectedPlayers.remove(connKey);
+                    activePlayerSessions.remove(connKey);
                     System.out.println("[DISCONNECT] Active session disconnected for player " + playerId + ". Scheduling 60s grace period.");
                     Game liveGame = gameEngine.getGame(gameId);
                     if (liveGame != null) {
@@ -663,7 +746,7 @@ public class GameWebSocketController {
                     System.out.println("[DISCONNECT] Old/Inactive session " + sessionId + " disconnected for player " + playerId + ". Ignoring.");
                     return;
                 }
-                
+
                 // Schedule a grace period check to allow rejoining on refresh
                 aiExecutor.schedule(() -> {
                     Game game = gameEngine.getGame(gameId);
@@ -671,9 +754,9 @@ public class GameWebSocketController {
                         game = gamePersistenceService.loadGame(gameId);
                     }
                     if (game == null) return;
-                    
+
                     synchronized (game) {
-                        if (!connectedPlayers.contains(playerId)) {
+                        if (!connectedPlayers.contains(connKey)) {
                             System.out.println("[DISCONNECT] Client " + playerId + " did not reconnect after 60s. Kicking.");
                             if (game.getPlayerById(playerId) != null) {
                                 handlePlayerLeave(gameId, playerId);
@@ -708,54 +791,76 @@ public class GameWebSocketController {
 
             if (removedIndex == -1) return;
 
-            // Remove the player from list
             game.getPlayers().remove(removedIndex);
-            connectedPlayers.remove(playerId);
-            activePlayerSessions.remove(playerId);
+            String connKey = connectionKey(gameId, playerId);
+            connectedPlayers.remove(connKey);
+            activePlayerSessions.remove(connKey);
+            if (game.getDisconnectedPlayerIds() != null) {
+                game.getDisconnectedPlayerIds().remove(playerId);
+            }
 
-            // Save state
-            gamePersistenceService.saveGame(game);
+            // Reassign host to first remaining human player if host left
+            if (playerId.equals(game.getHostId())) {
+                String newHost = game.getPlayers().stream()
+                        .filter(p -> !p.isAi())
+                        .map(Player::getId)
+                        .findFirst()
+                        .orElse(null);
+                game.setHostId(newHost);
+            }
 
-            if (game.getPlayers().isEmpty()) {
-                cancelTurnTimer(gameId);
-                activeAiGames.remove(gameId);
+            boolean hasHumansLeft = game.getPlayers().stream().anyMatch(p -> !p.isAi());
+            if (game.getPlayers().isEmpty() || !hasHumansLeft) {
+                gamePersistenceService.saveGame(game);
                 gameEngine.removeGame(gameId);
                 return;
             }
+
+            // Adjust nextRoundStartIndex so future round starters shift safely
+            int nextStart = game.getNextRoundStartIndex();
+            if (removedIndex < nextStart) {
+                nextStart--;
+            }
+            game.setNextRoundStartIndex(Math.floorMod(nextStart, game.getPlayers().size()));
+
+            gamePersistenceService.saveGame(game);
 
             // Check if multiplayer game should end
             if (game.isMultiplayer() && game.getStatus() != GameStatus.GAME_OVER && game.getStatus() != GameStatus.WAITING_FOR_PLAYERS) {
                 if (game.getPlayers().size() <= 1) {
                     game.setStatus(GameStatus.GAME_OVER);
-                    if (!game.getPlayers().isEmpty()) {
-                        game.setWinnerId(game.getPlayers().get(0).getId());
-                    }
+                    game.setWinnerId(game.getPlayers().get(0).getId());
                     cancelTurnTimer(gameId);
                     broadcastGameState(game);
                     return;
                 }
             }
 
-            // Adjust active round player index
+            // Adjust active round state and end round early if fewer than 2 players hold cards
             if (game.getStatus() == GameStatus.IN_PROGRESS) {
                 Round round = game.getCurrentRound();
                 if (round != null && !round.isRoundEnded()) {
+                    if (gameEngine.getPlayersWithCardsCount(game) < 2) {
+                        gameEngine.finishRoundEarly(game, round, "OUT_OF_CARDS");
+                        cancelTurnTimer(gameId);
+                        broadcastGameState(game);
+                        return;
+                    }
+
                     int activeIndex = round.getCurrentPlayerIndex();
                     if (removedIndex < activeIndex) {
                         round.setCurrentPlayerIndex(activeIndex - 1);
                         gameEngine.skipEmptyHandedPlayers(round, game.getPlayers());
                     } else if (removedIndex == activeIndex) {
-                        if (!game.getPlayers().isEmpty()) {
-                            int nextIndex = activeIndex % game.getPlayers().size();
-                            round.setCurrentPlayerIndex(nextIndex);
-                            gameEngine.skipEmptyHandedPlayers(round, game.getPlayers());
-                            round.setHasDiscardedThisTurn(false);
-                            round.setNeedsToDraw(false);
-                            round.setTurnStartedAt(System.currentTimeMillis());
+                        int nextIndex = activeIndex % game.getPlayers().size();
+                        round.setCurrentPlayerIndex(nextIndex);
+                        gameEngine.skipEmptyHandedPlayers(round, game.getPlayers());
+                        round.setHasDiscardedThisTurn(false);
+                        round.setNeedsToDraw(false);
+                        round.setTurnStartedAt(System.currentTimeMillis());
 
-                            Player newActivePlayer = game.getPlayers().get(round.getCurrentPlayerIndex());
-                            startTurnTimer(gameId, newActivePlayer.getId(), "DISCARD");
-                        }
+                        Player newActivePlayer = game.getPlayers().get(round.getCurrentPlayerIndex());
+                        startTurnTimer(gameId, newActivePlayer.getId(), "DISCARD");
                     }
                 }
             }

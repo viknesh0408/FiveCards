@@ -1,5 +1,18 @@
-// Cache noise buffers per AudioContext & duration so sound triggers avoid per-call allocations
+// Cache noise buffers & master output gain node per AudioContext
 const noiseBufferCache = new WeakMap<AudioContext, Map<number, AudioBuffer>>();
+const masterGainMap = new WeakMap<AudioContext, GainNode>();
+let voiceDuckingActive = false;
+
+const getOutputNode = (ctx: AudioContext): AudioNode => {
+  let gainNode = masterGainMap.get(ctx);
+  if (!gainNode) {
+    gainNode = ctx.createGain();
+    gainNode.gain.value = voiceDuckingActive ? 0.35 : 1.0;
+    gainNode.connect(ctx.destination);
+    masterGainMap.set(ctx, gainNode);
+  }
+  return gainNode;
+};
 
 const getNoiseBuffer = (ctx: AudioContext, durationSec: number): AudioBuffer => {
   let ctxMap = noiseBufferCache.get(ctx);
@@ -47,7 +60,7 @@ const playCardSlide = (ctx: AudioContext) => {
   noise.connect(filter);
   filter.connect(lpFilter);
   lpFilter.connect(gain);
-  gain.connect(ctx.destination);
+  gain.connect(getOutputNode(ctx));
   noise.start(now);
 };
 
@@ -65,7 +78,7 @@ const playCardDiscard = (ctx: AudioContext) => {
   thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
   
   thumpOsc.connect(thumpGain);
-  thumpGain.connect(ctx.destination);
+  thumpGain.connect(getOutputNode(ctx));
   thumpOsc.start(now);
   thumpOsc.stop(now + 0.14);
 
@@ -85,7 +98,7 @@ const playCardDiscard = (ctx: AudioContext) => {
   
   snapNoise.connect(snapFilter);
   snapFilter.connect(snapGain);
-  snapGain.connect(ctx.destination);
+  snapGain.connect(getOutputNode(ctx));
   snapNoise.start(now);
   
   // 3. Card surface friction (the final slide as it settles on felt)
@@ -103,7 +116,7 @@ const playCardDiscard = (ctx: AudioContext) => {
   
   slideNoise.connect(slideFilter);
   slideFilter.connect(slideGain);
-  slideGain.connect(ctx.destination);
+  slideGain.connect(getOutputNode(ctx));
   slideNoise.start(now);
 };
 
@@ -127,7 +140,7 @@ const playShuffle = (ctx: AudioContext) => {
     thumpGain.gain.exponentialRampToValueAtTime(0.001, time + 0.095);
     
     thumpOsc.connect(thumpGain);
-    thumpGain.connect(ctx.destination);
+    thumpGain.connect(getOutputNode(ctx));
     thumpOsc.start(time);
     thumpOsc.stop(time + 0.1);
     
@@ -147,7 +160,7 @@ const playShuffle = (ctx: AudioContext) => {
     
     snapNoise.connect(snapFilter);
     snapFilter.connect(snapGain);
-    snapGain.connect(ctx.destination);
+    snapGain.connect(getOutputNode(ctx));
     snapNoise.start(time);
   }
 };
@@ -168,7 +181,7 @@ const playTickChime = (ctx: AudioContext) => {
     gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.06 + 0.8);
     
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getOutputNode(ctx));
     osc.start(now + idx * 0.06);
     osc.stop(now + idx * 0.06 + 0.85);
   });
@@ -190,7 +203,7 @@ const playRoundWin = (ctx: AudioContext) => {
     gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.12 + 0.6);
     
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getOutputNode(ctx));
     osc.start(now + idx * 0.12);
     osc.stop(now + idx * 0.12 + 0.65);
   });
@@ -218,7 +231,7 @@ const playPenaltySound = (ctx: AudioContext) => {
     
     osc.connect(filter);
     filter.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getOutputNode(ctx));
     
     osc.start(now);
     osc.stop(now + 0.55);
@@ -241,7 +254,7 @@ const playUiClick = (ctx: AudioContext) => {
   
   noise.connect(filter);
   filter.connect(gain);
-  gain.connect(ctx.destination);
+  gain.connect(getOutputNode(ctx));
   noise.start(now);
 };
 
@@ -257,7 +270,7 @@ const playJokerSparkle = (ctx: AudioContext) => {
     gain.gain.exponentialRampToValueAtTime(0.001, time + 0.12);
     
     osc.connect(gain);
-    gain.connect(ctx.destination);
+    gain.connect(getOutputNode(ctx));
     osc.start(time);
     osc.stop(time + 0.13);
   }
@@ -266,16 +279,38 @@ const playJokerSparkle = (ctx: AudioContext) => {
 class SoundManager {
   private ctx: AudioContext | null = null;
   private lastClickAt = 0; // debounce guard for rapid tap audio stacking
+  private visibilityListenerBound = false;
+
+  private bindVisibilitySuspend() {
+    if (this.visibilityListenerBound || typeof document === 'undefined') return;
+    this.visibilityListenerBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden' && this.ctx && this.ctx.state === 'running') {
+        this.ctx.suspend().catch(() => {});
+      }
+    });
+  }
 
   private getContext(): AudioContext {
-    if (!this.ctx) {
+    this.bindVisibilitySuspend();
+    if (!this.ctx || this.ctx.state === 'closed') {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtx();
     }
     if (this.ctx.state === 'suspended') {
-      this.ctx.resume();
+      this.ctx.resume().catch(() => {});
     }
     return this.ctx;
+  }
+
+  setVoiceDucking(active: boolean) {
+    voiceDuckingActive = active;
+    if (this.ctx && this.ctx.state !== 'closed') {
+      const master = masterGainMap.get(this.ctx);
+      if (master) {
+        master.gain.setTargetAtTime(active ? 0.35 : 1.0, this.ctx.currentTime, 0.05);
+      }
+    }
   }
 
   private isEnabled(): boolean {

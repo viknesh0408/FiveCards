@@ -36,9 +36,12 @@ public class PlayerStatsController {
     @PostMapping("/{playerId}")
     public ResponseEntity<?> saveStats(
             @PathVariable String playerId,
-            @RequestBody PlayerStatsDto dto) {
+            @RequestBody(required = false) PlayerStatsDto dto) {
         if (playerId == null || playerId.isBlank() || playerId.length() > 64) {
             return ResponseEntity.badRequest().body(Map.of("error", "Invalid playerId"));
+        }
+        if (dto == null) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Request body is required"));
         }
         try {
             dto.setPlayerId(playerId); // ensure path variable takes precedence
@@ -46,6 +49,19 @@ public class PlayerStatsController {
             return ResponseEntity.ok(merged);
         } catch (Exception e) {
             return ResponseEntity.status(500).body(Map.of("error", "Failed to save stats"));
+        }
+    }
+
+    @DeleteMapping("/{playerId}")
+    public ResponseEntity<?> deleteStats(@PathVariable String playerId) {
+        if (playerId == null || playerId.isBlank() || playerId.length() > 64) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Invalid playerId"));
+        }
+        try {
+            boolean deleted = playerStatsService.deleteStats(playerId);
+            return ResponseEntity.ok(Map.of("deleted", deleted));
+        } catch (Exception e) {
+            return ResponseEntity.status(500).body(Map.of("error", "Failed to delete stats"));
         }
     }
 }

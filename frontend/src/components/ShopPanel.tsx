@@ -8,6 +8,7 @@ import type { DailyState } from '../utils/dailySystem';
 import { soundEffects } from '../utils/soundEffects';
 import { hapticMedium, hapticSelection } from '../utils/haptics';
 import { AvatarImage } from './AvatarImage';
+import { GameIcon } from './GameIcon';
 
 interface ShopItem {
   id: string;
@@ -185,7 +186,10 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({ onBack, onStateChange }) =
         {/* Footer Action Buttons */}
         <div className="shop-item-actions">
           {isEquipped ? (
-            <span className="shop-status-equipped">Equipped ✓</span>
+            <span className="shop-status-equipped" style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+              <span>Equipped</span>
+              <GameIcon name="check" size={14} />
+            </span>
           ) : isUnlocked ? (
             <button
               className="shop-btn-equip"
@@ -199,7 +203,10 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({ onBack, onStateChange }) =
               disabled={!canAfford}
               onClick={() => handlePurchase(item)}
             >
-              🪙 {item.price}
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', justifyContent: 'center' }}>
+                <GameIcon name="coin" size={14} />
+                <span>{item.price}</span>
+              </span>
             </button>
           )}
         </div>
@@ -214,7 +221,7 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({ onBack, onStateChange }) =
         <button className="mm-back-btn" onClick={onBack}>← Back</button>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
           <div className="daily-coins-pill">
-            <span className="animate-spin-slow">🪙</span>
+            <span className="animate-spin-slow" style={{ display: 'inline-flex' }}><GameIcon name="coin" size={16} /></span>
             <span className="daily-coins-val">{state.coins.toLocaleString()}</span>
           </div>
         </div>
@@ -229,7 +236,10 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({ onBack, onStateChange }) =
             soundEffects.playClick();
           }}
         >
-          🃏 Card Themes
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <GameIcon name="cards" size={15} />
+            <span>Card Themes</span>
+          </span>
         </button>
         <button
           className={`shop-tab-btn ${activeTab === 'avatars' ? 'active' : ''}`}
@@ -238,7 +248,10 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({ onBack, onStateChange }) =
             soundEffects.playClick();
           }}
         >
-          👤 Avatar Profiles
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <GameIcon name="user" size={15} />
+            <span>Avatar Profiles</span>
+          </span>
         </button>
         <button
           className={`shop-tab-btn ${activeTab === 'tableFelts' ? 'active' : ''}`}
@@ -247,7 +260,10 @@ export const ShopPanel: React.FC<ShopPanelProps> = ({ onBack, onStateChange }) =
             soundEffects.playClick();
           }}
         >
-          🟩 Table Felts
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <GameIcon name="palette" size={15} />
+            <span>Table Felts</span>
+          </span>
         </button>
       </div>
 

@@ -7,6 +7,7 @@ import com.game.tickgame.entity.PlayerStatsEntity;
 import com.game.tickgame.repository.PlayerStatsRepository;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -36,12 +37,22 @@ public class PlayerStatsService {
      * Upserts player stats using a MAX-merge strategy so no data ever goes backwards.
      * Returns the merged entity as a DTO.
      */
+    @Transactional
     public PlayerStatsDto saveStats(String playerId, PlayerStatsDto incoming) {
         PlayerStatsEntity existing = playerStatsRepository.findById(playerId).orElse(null);
         PlayerStatsEntity merged = merge(existing, playerId, incoming);
         merged.setUpdatedAt(System.currentTimeMillis());
         playerStatsRepository.save(merged);
         return toDto(merged);
+    }
+
+    @Transactional
+    public boolean deleteStats(String playerId) {
+        if (!playerStatsRepository.existsById(playerId)) {
+            return false;
+        }
+        playerStatsRepository.deleteById(playerId);
+        return true;
     }
 
     // ─── Merge Logic ───────────────────────────────────────────────────────────
@@ -68,7 +79,14 @@ public class PlayerStatsService {
         }
 
         // Counter MAX merges
-        existing.setPlayerName(incoming.getPlayerName() != null ? incoming.getPlayerName() : existing.getPlayerName());
+        String incomingName = incoming.getPlayerName();
+        if (incomingName != null && !incomingName.isBlank()
+                && (!"Player".equals(incomingName) || existing.getPlayerName() == null || existing.getPlayerName().isBlank())) {
+            existing.setPlayerName(incomingName);
+        }
+        int existingRounds = existing.getRoundsPlayed();
+        int incomingRounds = incoming.getRoundsPlayed();
+
         existing.setGamesPlayedTotal(Math.max(existing.getGamesPlayedTotal(), incoming.getGamesPlayedTotal()));
         existing.setGamesPlayedOffline(Math.max(existing.getGamesPlayedOffline(), incoming.getGamesPlayedOffline()));
         existing.setGamesPlayedOnline(Math.max(existing.getGamesPlayedOnline(), incoming.getGamesPlayedOnline()));
@@ -78,18 +96,18 @@ public class PlayerStatsService {
         existing.setWinStreakBest(Math.max(existing.getWinStreakBest(), incoming.getWinStreakBest()));
         existing.setWinStreakCurrent(incoming.getWinStreakCurrent()); // live value — always trust client
         existing.setTotalPointsScored(Math.max(existing.getTotalPointsScored(), incoming.getTotalPointsScored()));
-        existing.setRoundsPlayed(Math.max(existing.getRoundsPlayed(), incoming.getRoundsPlayed()));
+        existing.setRoundsPlayed(Math.max(existingRounds, incomingRounds));
         existing.setHighestRoundScore(Math.max(existing.getHighestRoundScore(), incoming.getHighestRoundScore()));
         existing.setDeclaresCorrect(Math.max(existing.getDeclaresCorrect(), incoming.getDeclaresCorrect()));
         existing.setDeclaresWrong(Math.max(existing.getDeclaresWrong(), incoming.getDeclaresWrong()));
 
-        // lowestRoundScore: MIN of both non-zero values
-        int existingLow = existing.getLowestRoundScore();
-        int incomingLow = incoming.getLowestRoundScore();
-        if (existingLow > 0 && incomingLow > 0) {
-            existing.setLowestRoundScore(Math.min(existingLow, incomingLow));
-        } else {
-            existing.setLowestRoundScore(Math.max(existingLow, incomingLow)); // prefer the non-zero one
+        // lowestRoundScore: preserve valid 0-point rounds when roundsPlayed > 0
+        boolean existingHasRound = existingRounds > 0;
+        boolean incomingHasRound = incomingRounds > 0;
+        if (existingHasRound && incomingHasRound) {
+            existing.setLowestRoundScore(Math.min(existing.getLowestRoundScore(), incoming.getLowestRoundScore()));
+        } else if (incomingHasRound) {
+            existing.setLowestRoundScore(incoming.getLowestRoundScore());
         }
 
         // recentForm: use whichever JSON array is longer

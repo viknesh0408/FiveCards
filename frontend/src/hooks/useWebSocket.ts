@@ -181,10 +181,22 @@ export const useWebSocket = () => {
   const playerIdRef = useRef<string | null>(null);
   const localGameRef = useRef<LocalGame | null>(null);
   const aiTurnStartedRef = useRef<string | null>(null);
+  const errorTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const connectRef = useRef<((gameId: string, playerId: string, isSpectator?: boolean, isOfflineOption?: boolean, isReconnectAttempt?: boolean) => void) | null>(null);
   /** Set to true when the hook unmounts — abort guards read this to stop mid-flight AI turns. */
   const isUnmountedRef = useRef<boolean>(false);
+
+  const showError = useCallback((msg: string, durationMs = 4000) => {
+    if (errorTimeoutRef.current) {
+      clearTimeout(errorTimeoutRef.current);
+    }
+    setError(msg);
+    errorTimeoutRef.current = setTimeout(() => {
+      setError(null);
+      errorTimeoutRef.current = null;
+    }, durationMs);
+  }, []);
 
   const disconnectSocket = useCallback(() => {
     if (stompClientRef.current) {
@@ -199,6 +211,10 @@ export const useWebSocket = () => {
     if (countdownIntervalRef.current) {
       clearInterval(countdownIntervalRef.current);
       countdownIntervalRef.current = null;
+    }
+    if (errorTimeoutRef.current) {
+      clearTimeout(errorTimeoutRef.current);
+      errorTimeoutRef.current = null;
     }
     reconnectAttemptRef.current = 0;
     setReconnectCountdown(null);
@@ -226,6 +242,14 @@ export const useWebSocket = () => {
     if (!stompClientRef.current) return;
     if (isOfflineRef.current) return;
 
+    const MAX_RECONNECT_ATTEMPTS = 12;
+    if (reconnectAttemptRef.current >= MAX_RECONNECT_ATTEMPTS) {
+      setIsReconnecting(false);
+      setReconnectCountdown(null);
+      showError('Connection lost. Please check your network and rejoin.', 6000);
+      return;
+    }
+
     setIsReconnecting(true);
     if (countdownIntervalRef.current) return; // Reconnect is already counting down
 
@@ -238,6 +262,9 @@ export const useWebSocket = () => {
 
     let remaining = delaySec;
     countdownIntervalRef.current = setInterval(() => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return; // Pause countdown while device is offline
+      }
       remaining -= 1;
       setReconnectCountdown(remaining);
       if (remaining <= 0) {
@@ -252,7 +279,7 @@ export const useWebSocket = () => {
         }
       }
     }, 1000);
-  }, []);
+  }, [showError]);
 
   const connect = useCallback((gameId: string, playerId: string, isSpectator = false, isOfflineOption = false, isReconnectAttempt = false) => {
     if (!isReconnectAttempt) {
@@ -333,9 +360,18 @@ export const useWebSocket = () => {
         client.subscribe(privateChannel, (message) => {
           if (stompClientRef.current !== client) return;
           const payload = JSON.parse(message.body);
+          if (payload.kicked || payload.error === 'ROOM_NOT_FOUND') {
+            disconnect();
+            showError(
+              payload.error === 'ROOM_NOT_FOUND'
+                ? 'Room has expired or no longer exists.'
+                : payload.error || 'Removed from match due to inactivity.',
+              6000
+            );
+            return;
+          }
           if (payload.error) {
-            setError(payload.error);
-            setTimeout(() => setError(null), 4000);
+            showError(payload.error);
           } else {
             const rawGame = payload;
             const updatedGame: SanitizedGame = {
@@ -430,11 +466,23 @@ export const useWebSocket = () => {
 
     stompClientRef.current = client;
     client.activate();
-  }, [disconnectSocket, handleDisconnectOrClose]);
+  }, [disconnectSocket, handleDisconnectOrClose, disconnect, showError]);
 
   useEffect(() => {
     connectRef.current = connect;
   }, [connect]);
+
+  // Trigger an immediate reconnect when network connectivity comes back online
+  useEffect(() => {
+    const handleOnline = () => {
+      if (!isOfflineRef.current && !stompClientRef.current?.connected && gameIdRef.current && playerIdRef.current && connectRef.current) {
+        reconnectAttemptRef.current = 0;
+        connectRef.current(gameIdRef.current, playerIdRef.current, isSpectatorRef.current, isOfflineRef.current, true);
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, []);
 
   // Clean up on unmount
   useEffect(() => {
@@ -517,6 +565,14 @@ export const useWebSocket = () => {
         if (!isUnmountedRef.current) saveAndBroadcastLocalGame(game);
         return;
       }
+
+      // 5. Mid-turn resume: AI already discarded & matched (needsToDraw === false), finish turn cleanly
+      if (botRound.hasDiscardedThisTurn && !botRound.needsToDraw) {
+        await new Promise(resolve => setTimeout(resolve, 800));
+        if (isUnmountedRef.current) return;
+        endTurnLocal(game, botPlayer.id);
+        if (!isUnmountedRef.current) saveAndBroadcastLocalGame(game);
+      }
     };
 
     executeBotTurn();
@@ -525,7 +581,7 @@ export const useWebSocket = () => {
   // Publish action helper
   const sendAction = useCallback((type: string, payload: Record<string, unknown> = {}) => {
     if (!stompClientRef.current || !connected) {
-      console.warn('STOMP client not connected');
+      showError('Not connected to server — reconnecting...', 2500);
       return;
     }
 
@@ -537,7 +593,7 @@ export const useWebSocket = () => {
         ...payload,
       }),
     });
-  }, [connected]);
+  }, [connected, showError]);
 
   /**
    * Convenience wrapper for offline (local-game) action handlers.
@@ -551,10 +607,9 @@ export const useWebSocket = () => {
       fn(game);
       saveAndBroadcastLocalGame(game);
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : String(e));
-      setTimeout(() => setError(null), 4000);
+      showError(e instanceof Error ? e.message : String(e));
     }
-  }, []);
+  }, [showError]);
 
   // Game control API mapping (switches between online WS and offline local engine)
   const drawCard = useCallback((fromDiscard: boolean) => {
@@ -686,7 +741,7 @@ export const useWebSocket = () => {
       return;
     }
     if (!stompClientRef.current || !connected) {
-      console.warn('STOMP client not connected');
+      showError('Reconnecting — reaction could not be sent.', 2000);
       return;
     }
     stompClientRef.current.publish({
@@ -696,7 +751,7 @@ export const useWebSocket = () => {
         emoji,
       }),
     });
-  }, [connected, isOffline]);
+  }, [connected, isOffline, showError]);
 
   const sendChatMessage = useCallback((messageText: string) => {
     const trimmed = messageText.trim();
@@ -744,7 +799,7 @@ export const useWebSocket = () => {
     }
 
     if (!stompClientRef.current || !connected) {
-      console.warn('STOMP client not connected');
+      showError('Reconnecting — chat message could not be sent.', 2000);
       return;
     }
 
@@ -758,7 +813,7 @@ export const useWebSocket = () => {
         timestamp: Date.now(),
       }),
     });
-  }, [connected, isOffline]);
+  }, [connected, isOffline, showError]);
 
   return {
     gameState,

@@ -14,7 +14,7 @@ const PERSISTENT_KEYS = [
 ];
 
 // Keys that are heavy and should skip Capacitor Preferences but go to IndexedDB
-const HEAVY_KEYS = ['tickMatchHistory', 'daily_state'];
+const HEAVY_KEYS = ['tickMatchHistory'];
 
 /**
  * Initializes and synchronizes localStorage with IndexedDB and native Preferences.

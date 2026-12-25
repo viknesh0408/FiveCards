@@ -53,6 +53,16 @@ export async function pushStats(
   }
 }
 
+export async function deleteRemoteStats(playerId: string): Promise<void> {
+  try {
+    await fetch(`${API_BASE}/api/stats/${encodeURIComponent(playerId)}`, {
+      method: 'DELETE',
+    });
+  } catch {
+    // Silently swallow — offline or backend unavailable
+  }
+}
+
 // ─── Pull + Merge (on app startup) ────────────────────────────────────────
 
 /**
@@ -87,8 +97,18 @@ export async function pullAndMergeStats(
     const remote = await res.json();
 
     // ── Merge stats counters ────────────────────────────────────────────────
+    const mergedName =
+      localStats.name && localStats.name !== 'Player'
+        ? localStats.name
+        : remote.playerName && remote.playerName !== 'Player'
+          ? remote.playerName
+          : localStats.name || remote.playerName || 'Player';
+
+    const localRounds = localStats.roundsPlayed ?? 0;
+    const remoteRounds = remote.roundsPlayed ?? 0;
+
     const merged: PlayerStats = {
-      name: localStats.name || remote.playerName || 'Player',
+      name: mergedName,
       gamesPlayedTotal: Math.max(localStats.gamesPlayedTotal, remote.gamesPlayedTotal ?? 0),
       gamesPlayedOffline: Math.max(localStats.gamesPlayedOffline, remote.gamesPlayedOffline ?? 0),
       gamesPlayedOnline: Math.max(localStats.gamesPlayedOnline, remote.gamesPlayedOnline ?? 0),
@@ -98,11 +118,16 @@ export async function pullAndMergeStats(
       winStreakBest: Math.max(localStats.winStreakBest, remote.winStreakBest ?? 0),
       winStreakCurrent: localStats.winStreakCurrent, // keep local — it's the live value
       totalPointsScored: Math.max(localStats.totalPointsScored, remote.totalPointsScored ?? 0),
-      roundsPlayed: Math.max(localStats.roundsPlayed, remote.roundsPlayed ?? 0),
+      roundsPlayed: Math.max(localRounds, remoteRounds),
       highestRoundScore: Math.max(localStats.highestRoundScore, remote.highestRoundScore ?? 0),
       declaresCorrect: Math.max(localStats.declaresCorrect, remote.declaresCorrect ?? 0),
       declaresWrong: Math.max(localStats.declaresWrong, remote.declaresWrong ?? 0),
-      lowestRoundScore: mergeLowestScore(localStats.lowestRoundScore, remote.lowestRoundScore ?? 0),
+      lowestRoundScore: mergeLowestScore(
+        localStats.lowestRoundScore,
+        remote.lowestRoundScore ?? 0,
+        localRounds,
+        remoteRounds
+      ),
       recentForm: mergeRecentForm(localStats.recentForm, remote.recentForm),
     };
 
@@ -119,9 +144,13 @@ export async function pullAndMergeStats(
 
 // ─── Merge Helpers ─────────────────────────────────────────────────────────
 
-function mergeLowestScore(local: number, remote: number): number {
-  if (local > 0 && remote > 0) return Math.min(local, remote);
-  return Math.max(local, remote); // prefer non-zero
+function mergeLowestScore(local: number, remote: number, localRounds: number, remoteRounds: number): number {
+  const hasLocal = localRounds > 0;
+  const hasRemote = remoteRounds > 0;
+  if (hasLocal && hasRemote) return Math.min(local, remote);
+  if (hasLocal) return local;
+  if (hasRemote) return remote;
+  return 0;
 }
 
 function mergeRecentForm(
@@ -134,8 +163,8 @@ function mergeRecentForm(
   } catch {
     // ignore malformed remote form JSON
   }
-  // Use whichever has more entries
-  return remote.length >= local.length ? remote : local;
+  // Prefer local when lengths tie so recent local sessions aren't overwritten by stale remote 5-item arrays
+  return remote.length > local.length ? remote : local;
 }
 
 function parseHistory(json: string | null | undefined): MatchHistoryEntry[] {

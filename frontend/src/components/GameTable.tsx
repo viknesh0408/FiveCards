@@ -11,6 +11,15 @@ import { useVoiceChat } from '../hooks/useVoiceChat';
 import { hapticSelection, hapticMedium, hapticTap } from '../utils/haptics';
 import { soundEffects } from '../utils/soundEffects';
 import type { Client } from '@stomp/stompjs';
+import { GameIcon } from './GameIcon';
+import {
+  maskProfanity,
+  getBlockedPlayers,
+  setPlayerBlocked,
+  getMutedVoicePeers,
+  setPeerVoiceMuted,
+  recordPlayerReport,
+} from '../utils/chatFilter';
 
 // Isolated 1-second timer hook so only the tiny timer UI re-renders per second (not the full GameTable)
 const useTurnTimeLeft = (
@@ -228,6 +237,10 @@ interface OpponentSlotProps {
   cardGlowEnabled: boolean;
   jokerRank: string | null | undefined;
   avatarPic: string | null;
+  canModerate?: boolean;
+  isVoiceMuted?: boolean;
+  isChatBlocked?: boolean;
+  onModerate?: (opp: SanitizedPlayer) => void;
 }
 
 interface GameTableProps {
@@ -249,6 +262,7 @@ interface GameTableProps {
   chatMessages: ChatMessage[];
   onSendChatMessage: (msg: string) => void;
   isOffline?: boolean;
+  onRegisterBackButton?: (handler: (() => boolean) | null) => void;
 }
 
 const OpponentSlot = React.memo<OpponentSlotProps>(({
@@ -263,10 +277,19 @@ const OpponentSlot = React.memo<OpponentSlotProps>(({
   cardGlowEnabled,
   jokerRank,
   avatarPic,
+  canModerate = false,
+  isVoiceMuted = false,
+  isChatBlocked = false,
+  onModerate,
 }) => {
   return (
     <div className="opponent-slot">
-      <div className={`opponent-avatar-card glass-panel ${isOpponentTurn ? 'active-turn' : ''} ${opp.declaredTick ? 'declared-tick' : ''} ${speaking ? 'voice-speaking' : ''}`}>
+      <div
+        className={`opponent-avatar-card glass-panel ${isOpponentTurn ? 'active-turn' : ''} ${opp.declaredTick ? 'declared-tick' : ''} ${speaking ? 'voice-speaking' : ''}`}
+        onClick={() => { if (canModerate && onModerate) onModerate(opp); }}
+        style={canModerate ? { cursor: 'pointer' } : undefined}
+        title={canModerate ? `Tap to mute, block, or report ${opp.name}` : undefined}
+      >
         <div className="avatar-wrapper">
           <TurnTimerRing turnStartedAt={turnStartedAt} serverTime={serverTime} active={isOpponentTurn} showOverlay={true} />
           <div className="avatar-circle" style={{ borderColor: opp.disconnected ? 'rgba(251, 191, 36, 0.7)' : 'var(--color-cyan)' }}>
@@ -276,6 +299,11 @@ const OpponentSlot = React.memo<OpponentSlotProps>(({
         <div className="avatar-info">
           <span className="avatar-name" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
             <span>{opp.name}</span>
+            {(isVoiceMuted || isChatBlocked) && (
+              <span style={{ fontSize: '0.6rem', color: 'var(--color-red)', fontWeight: 800 }}>
+                {isChatBlocked ? '🚫' : '🔇'}
+              </span>
+            )}
           </span>
           {opp.disconnected && (
             <span
@@ -347,7 +375,10 @@ const OpponentSlot = React.memo<OpponentSlotProps>(({
       prevProps.selectedBack === nextProps.selectedBack &&
       prevProps.cardGlowEnabled === nextProps.cardGlowEnabled &&
       prevProps.jokerRank === nextProps.jokerRank &&
-      prevProps.avatarPic === nextProps.avatarPic
+      prevProps.avatarPic === nextProps.avatarPic &&
+      prevProps.canModerate === nextProps.canModerate &&
+      prevProps.isVoiceMuted === nextProps.isVoiceMuted &&
+      prevProps.isChatBlocked === nextProps.isChatBlocked
     );
   }
   return (
@@ -361,7 +392,10 @@ const OpponentSlot = React.memo<OpponentSlotProps>(({
     prevProps.selectedBack === nextProps.selectedBack &&
     prevProps.cardGlowEnabled === nextProps.cardGlowEnabled &&
     prevProps.jokerRank === nextProps.jokerRank &&
-    prevProps.avatarPic === nextProps.avatarPic
+    prevProps.avatarPic === nextProps.avatarPic &&
+    prevProps.canModerate === nextProps.canModerate &&
+    prevProps.isVoiceMuted === nextProps.isVoiceMuted &&
+    prevProps.isChatBlocked === nextProps.isChatBlocked
   );
 });
 
@@ -374,7 +408,7 @@ const ChatMessagesList = React.memo<ChatMessagesListProps>(({ chatMessages, curr
   if (chatMessages.length === 0) {
     return (
       <div style={{ margin: 'auto', textAlign: 'center', color: 'rgba(255,255,255,0.25)', fontSize: '0.85rem' }}>
-        <span style={{ fontSize: '2rem', display: 'block', marginBottom: '8px' }}>💬</span>
+        <span style={{ display: 'flex', justifyContent: 'center', marginBottom: '8px' }}><GameIcon name="chat" size={30} /></span>
         No messages yet.<br/>Type below to say hi!
       </div>
     );
@@ -435,6 +469,7 @@ export const GameTable: React.FC<GameTableProps> = ({
   chatMessages,
   onSendChatMessage,
   isOffline = false,
+  onRegisterBackButton,
 }) => {
   const [displayedGameState, setDisplayedGameState] = useState<SanitizedGame>(gameState);
   const { gameId, players, currentRound, status, isMultiplayer } = displayedGameState;
@@ -457,16 +492,27 @@ export const GameTable: React.FC<GameTableProps> = ({
   const [showChatPanel, setShowChatPanel] = useState<boolean>(false);
   const [chatInput, setChatInput] = useState<string>('');
   const [unreadCount, setUnreadCount] = useState<number>(0);
-  const prevChatLengthRef = useRef<number>(chatMessages.length);
+  const [blockedPlayers, setBlockedPlayers] = useState<Set<string>>(() => getBlockedPlayers());
+  const [mutedVoicePeers, setMutedVoicePeers] = useState<Set<string>>(() => getMutedVoicePeers());
+  const [moderatedOpponent, setModeratedOpponent] = useState<SanitizedPlayer | null>(null);
+
+  const visibleChatMessages = useMemo(
+    () =>
+      chatMessages
+        .filter((msg) => !blockedPlayers.has(msg.playerId))
+        .map((msg) => ({ ...msg, message: maskProfanity(msg.message) })),
+    [chatMessages, blockedPlayers]
+  );
+  const prevChatLengthRef = useRef<number>(visibleChatMessages.length);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const prevLen = prevChatLengthRef.current;
-    prevChatLengthRef.current = chatMessages.length;
-    if (chatMessages.length > prevLen && !showChatPanel) {
-      setUnreadCount(prev => prev + (chatMessages.length - prevLen));
+    prevChatLengthRef.current = visibleChatMessages.length;
+    if (visibleChatMessages.length > prevLen && !showChatPanel) {
+      setUnreadCount(prev => prev + (visibleChatMessages.length - prevLen));
     }
-  }, [chatMessages.length, showChatPanel]);
+  }, [visibleChatMessages.length, showChatPanel]);
 
   useEffect(() => {
     if (showChatPanel) {
@@ -479,12 +525,12 @@ export const GameTable: React.FC<GameTableProps> = ({
     if (showChatPanel && chatScrollRef.current) {
       chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
     }
-  }, [chatMessages, showChatPanel]);
+  }, [visibleChatMessages, showChatPanel]);
 
   const handleSendChat = (e: React.FormEvent) => {
     e.preventDefault();
     if (!chatInput.trim()) return;
-    onSendChatMessage(chatInput);
+    onSendChatMessage(maskProfanity(chatInput));
     setChatInput('');
   };
 
@@ -512,7 +558,49 @@ export const GameTable: React.FC<GameTableProps> = ({
     stompClientRef,
     connected,
     isOffline,
+    mutedPeerIds: mutedVoicePeers,
   });
+
+  useEffect(() => {
+    soundEffects.setVoiceDucking(isVoiceEnabled && !isSpeakerMuted);
+    return () => soundEffects.setVoiceDucking(false);
+  }, [isVoiceEnabled, isSpeakerMuted]);
+
+  useEffect(() => {
+    if (!onRegisterBackButton) return;
+    onRegisterBackButton(() => {
+      if (moderatedOpponent) {
+        setModeratedOpponent(null);
+        return true;
+      }
+      if (showDeclareConfirm) {
+        setShowDeclareConfirm(false);
+        return true;
+      }
+      if (showLeaveConfirm) {
+        setShowLeaveConfirm(false);
+        return true;
+      }
+      if (showChatPanel) {
+        setShowChatPanel(false);
+        return true;
+      }
+      if (showScoreboard) {
+        setShowScoreboard(false);
+        return true;
+      }
+      if (showEmojiPicker) {
+        setShowEmojiPicker(false);
+        return true;
+      }
+      if (tutorialActive) {
+        setTutorialActive(false);
+        return true;
+      }
+      return false;
+    });
+    return () => onRegisterBackButton(null);
+  }, [onRegisterBackButton, moderatedOpponent, showDeclareConfirm, showLeaveConfirm, showChatPanel, showScoreboard, showEmojiPicker, tutorialActive]);
   const toastTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const showToast = (message: string) => {
@@ -549,37 +637,37 @@ export const GameTable: React.FC<GameTableProps> = ({
 
   const tutorialSteps = [
     {
-      title: "Welcome to 5 Cards! 🂠",
+      title: <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}><span>Welcome to 5 Cards!</span> <GameIcon name="cards" size={18} /></span>,
       text: "The objective of 5 Cards is to minimize the total point value of the cards in your hand. Hand values: Jokers = 0 pts · Aces = 1 pt · Cards 2-10 = face value · J/Q/K = 11/12/13 pts.",
       targetClass: "",
       position: "center" as const
     },
     {
-      title: "Joker Rank Info 🃏",
+      title: <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}><span>Joker Rank Info</span> <GameIcon name="joker" size={18} /></span>,
       text: "A random card is drawn at the start of each round to determine the Joker Rank. All cards of this rank (e.g., all 4s) plus printed Jokers are worth 0 points!",
       targetClass: "joker-display",
       position: "bottom-right" as const
     },
     {
-      title: "The Draw Deck 🂠",
+      title: <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}><span>The Draw Deck</span> <GameIcon name="cards" size={18} /></span>,
       text: "On your turn, you draw one card from this face-down pile after you discard. Tap it to draw.",
       targetClass: "tutorial-step-draw",
       position: "bottom-left" as const
     },
     {
-      title: "The Discard Pile 🔄",
+      title: <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}><span>The Discard Pile</span> <GameIcon name="refresh" size={18} /></span>,
       text: "Discarded cards go here. If you discard a card that matches the rank of the top card on this pile, you skip drawing—instantly shrinking your hand size!",
       targetClass: "tutorial-step-discard",
       position: "bottom-left" as const
     },
     {
-      title: "Your Hand & Score 🂱",
+      title: <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}><span>Your Hand &amp; Score</span> <GameIcon name="crown" size={18} /></span>,
       text: "These are your cards. Drag to reorder. The sum value of your hand is shown in the gold badge on the top right.",
       targetClass: "user-hand-cards",
       position: "top-right" as const
     },
     {
-      title: "Declare '5 Cards' 🔔",
+      title: <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}><span>Declare &apos;5 Cards&apos;</span> <GameIcon name="bell" size={18} /></span>,
       text: "When your total hand score is 5 points or less, you can declare '5 Cards' (Tick) at the start of your turn to claim victory. Be careful: if someone has a lower score, you'll receive an 80-point penalty!",
       targetClass: "hand-controls",
       position: "top-left" as const
@@ -1208,233 +1296,242 @@ export const GameTable: React.FC<GameTableProps> = ({
   return (
     <div className={`game-table-container felt-${selectedFelt}`}>
       {/* HUD Header */}
-      <div className="game-hud-header">
-        {/* Left Section: Leave & Room Code */}
+      <header className="game-hud-header" role="banner">
+        {/* Left Anchor: Leave, Round Progress & Spectators */}
         <div className="hud-section left">
-          <button 
-            className="hud-btn-leave" 
+          <button
+            className="hud-btn-leave"
             onClick={() => setShowLeaveConfirm(true)}
             title="Leave Game"
+            aria-label="Leave Game"
           >
-            <span className="hud-leave-pulse" />
-            <svg className="hud-svg-icon exit-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+            <svg className="hud-svg-icon exit-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
               <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
               <polyline points="16 17 21 12 16 7" />
               <line x1="21" y1="12" x2="9" y2="12" />
             </svg>
             <span className="btn-text">Leave</span>
           </button>
-          
-          <div className="hud-pill room-pill" onClick={shareRoomCode} title="Click to share Room Code">
-            <svg className="hud-svg-icon key-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3" />
-            </svg>
-            <span className="pill-label">Room:</span>
-            <span className="pill-value">{gameId}</span>
-          </div>
 
-          {gameState.spectators && gameState.spectators.length > 0 && (
-            <div className="hud-pill spectator-pill" title={`Spectators: ${gameState.spectators.map((s: Spectator) => s.name).join(', ')}`} style={{ background: 'rgba(0, 255, 240, 0.08)', borderColor: 'rgba(0, 255, 240, 0.3)', color: 'var(--color-cyan)', display: 'flex', alignItems: 'center', gap: '4px', padding: '4px 8px', borderRadius: '20px', border: '1px solid rgba(0, 255, 240, 0.2)' }}>
-              <span>👁️</span>
-              <span className="pill-value" style={{ fontWeight: 800 }}>{gameState.spectators.length}</span>
-            </div>
-          )}
-        </div>
-        
-        {/* Center Section: Round Info & Turn Status */}
-        <div className="hud-section center">
           {currentRound && (
-            <div className="hud-pill round-pill">
-              <svg className="hud-svg-icon deck-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+            <div className="hud-pill round-pill" title={`Round ${currentRound.roundNumber} of ${gameState.maxRounds}`}>
+              <svg className="hud-svg-icon deck-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
                 <rect className="fan-card fan-left" x="3" y="5" width="10" height="14" rx="1.5" />
                 <rect className="fan-card fan-right" x="11" y="5" width="10" height="14" rx="1.5" />
                 <rect className="fan-card fan-center" x="7" y="4" width="10" height="14" rx="1.5" />
               </svg>
-              <span className="pill-label">Round:</span>
-              <span className="pill-value">{currentRound.roundNumber} / {gameState.maxRounds}</span>
+              <span className="pill-label">Round</span>
+              <span className="pill-value-short" aria-hidden="true">R{currentRound.roundNumber}/{gameState.maxRounds}</span>
+              <span className="pill-value pill-value-full">{currentRound.roundNumber} / {gameState.maxRounds}</span>
             </div>
           )}
-          
-          {activePlayer && (
-            <div className={`hud-pill turn-pill ${isMyTurn ? 'my-turn' : 'opponent-turn'}`}>
+
+          {gameState.spectators && gameState.spectators.length > 0 && (
+            <div
+              className="hud-pill spectator-pill"
+              title={`Spectators: ${gameState.spectators.map((s: Spectator) => s.name).join(', ')}`}
+            >
+              <GameIcon name="eye" size={14} />
+              <span className="pill-value">{gameState.spectators.length}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Center Showcase: Dedicated Turn Crest */}
+        <div className="hud-section center">
+          {activePlayer ? (
+            <div className={`hud-pill turn-pill hud-turn-banner ${isMyTurn ? 'my-turn' : 'opponent-turn'}`}>
               <span className="turn-indicator-dot" />
               <TurnTimerClockIcon
                 turnStartedAt={currentRound?.turnStartedAt}
                 serverTime={currentRound?.serverTime}
                 active={status === 'IN_PROGRESS' && isMyTurn && !!currentRound && !currentRound.roundEnded}
               />
-              <span className="pill-value">
+              <span className="pill-value turn-pill-text">
                 {isMyTurn ? 'Your Turn' : `${activePlayer.name}'s Turn`}
               </span>
             </div>
-          )}
-        </div>
-
-        {/* Right Section: Scoreboard Trigger & Emoji Picker */}
-        <div className="hud-section right" style={{ display: 'flex', alignItems: 'center', gap: '8px', position: 'relative' }}>
-          
-          {/* Floating Emoji Reaction Button & Picker */}
-          <div className="emoji-reaction-picker-container">
-            <button 
-              className={`emoji-trigger-btn glass-panel ${showEmojiPicker ? 'active' : ''}`}
-              onClick={() => setShowEmojiPicker(!showEmojiPicker)}
-              title="React with Emoji"
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <circle cx="12" cy="12" r="10" />
-                <path d="M8 14s1.5 2 4 2 4-2 4-2" />
-                <line x1="9" y1="9" x2="9.01" y2="9" />
-                <line x1="15" y1="9" x2="15.01" y2="9" />
-              </svg>
-            </button>
-            
-            {showEmojiPicker && (
-              <div className="emoji-picker-options glass-panel">
-                {['😂', '😡', '😲', '👏'].map(emoji => (
-                  <button
-                    key={emoji}
-                    className="emoji-option-btn"
-                    onClick={() => {
-                      onSendReaction(emoji);
-                      setShowEmojiPicker(false);
-                    }}
-                  >
-                    {emoji}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {/* Text Chat Toggle Button */}
-          <div style={{ position: 'relative', display: 'inline-block' }}>
-            <button 
-              className={`emoji-trigger-btn glass-panel ${showChatPanel ? 'active' : ''}`}
-              onClick={() => setShowChatPanel(!showChatPanel)}
-              title="Toggle Chat"
-              style={{
-                background: showChatPanel ? 'rgba(34, 211, 238, 0.15)' : 'rgba(255,255,255,0.03)',
-                border: showChatPanel ? '1px solid var(--color-cyan)' : '1px solid rgba(255,255,255,0.08)',
-                color: showChatPanel ? 'var(--color-cyan)' : 'rgba(255,255,255,0.65)',
-                margin: 0
-              }}
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-              </svg>
-            </button>
-            {/* Unread indicator dot */}
-            {unreadCount > 0 && (
-              <span style={{
-                position: 'absolute', top: '-4px', right: '-4px',
-                width: '14px', height: '14px', borderRadius: '50%',
-                background: 'var(--color-red)', border: '2px solid var(--bg-dark)',
-                fontSize: '8px', fontWeight: 900, color: '#fff',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                zIndex: 5,
-                pointerEvents: 'none'
-              }}>
-                {unreadCount}
-              </span>
-            )}
-          </div>
-
-          {/* Voice Chat Buttons (Speaker & Mic) */}
-          {isMultiplayer && (
-            <div style={{ display: 'flex', gap: '8px' }}>
-              {/* Speaker Button */}
-              <button
-                className={`hud-btn-voice ${isVoiceEnabled ? (isSpeakerMuted ? 'voice-muted' : 'voice-active') : ''}`}
-                onClick={() => {
-                  if (!isVoiceEnabled) {
-                    toggleVoice();
-                  } else {
-                    toggleSpeakerMute();
-                  }
-                }}
-                onContextMenu={(e) => { e.preventDefault(); if (isVoiceEnabled) toggleVoice(); }}
-                title={
-                  !isVoiceEnabled
-                    ? 'Enable Voice Chat'
-                    : isSpeakerMuted
-                    ? 'Unmute Speaker (Hear players)'
-                    : 'Mute Speaker (hold to disable voice)'
-                }
-              >
-                {isVoiceEnabled && !isSpeakerMuted ? (
-                  // Speaker on — green
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                    <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07" />
-                  </svg>
-                ) : isVoiceEnabled && isSpeakerMuted ? (
-                  // Speaker muted — red slash
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                    <line x1="23" y1="9" x2="17" y2="15" />
-                    <line x1="17" y1="9" x2="23" y2="15" />
-                  </svg>
-                ) : (
-                  // Speaker off — greyed out
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                  </svg>
-                )}
-              </button>
-
-              {/* Microphone Button */}
-              <button
-                className={`hud-btn-voice ${isVoiceEnabled ? (isMuted ? 'voice-muted' : 'voice-active') : ''}`}
-                onClick={() => {
-                  if (!isVoiceEnabled) {
-                    toggleVoice();
-                  } else {
-                    toggleMute();
-                  }
-                }}
-                onContextMenu={(e) => { e.preventDefault(); if (isVoiceEnabled) toggleVoice(); }}
-                title={
-                  !isVoiceEnabled
-                    ? 'Enable Voice Chat'
-                    : isMuted
-                    ? 'Unmute Microphone'
-                    : 'Mute Microphone (hold to disable voice)'
-                }
-              >
-                {isVoiceEnabled && !isMuted ? (
-                  // Mic on — green
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-                    <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                    <line x1="12" y1="19" x2="12" y2="23" />
-                    <line x1="8" y1="23" x2="16" y2="23" />
-                  </svg>
-                ) : isVoiceEnabled && isMuted ? (
-                  // Mic muted — red slash
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <line x1="1" y1="1" x2="23" y2="23" />
-                    <path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6" />
-                    <path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23" />
-                    <line x1="12" y1="19" x2="12" y2="23" />
-                    <line x1="8" y1="23" x2="16" y2="23" />
-                  </svg>
-                ) : (
-                  // Mic off — greyed out
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-                    <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                    <line x1="12" y1="19" x2="12" y2="23" />
-                    <line x1="8" y1="23" x2="16" y2="23" />
-                  </svg>
-                )}
-                {hasPermission === false && (
-                  <span style={{ position: 'absolute', top: '-4px', right: '-4px', width: '10px', height: '10px', background: 'var(--color-red)', borderRadius: '50%', border: '2px solid var(--bg-dark)' }} />
-                )}
-              </button>
+          ) : status === 'WAITING_FOR_PLAYERS' && (
+            <div className="hud-pill turn-pill hud-turn-banner lobby-pill">
+              <span className="turn-indicator-dot" />
+              <span className="pill-value turn-pill-text">Waiting Lobby</span>
             </div>
           )}
         </div>
-      </div>
+
+        {/* Right Action Dock: Unified Emerald-Gold Toolbar */}
+        <div className="hud-section right">
+          <div className="hud-action-dock">
+            {/* Standings / Scoreboard Toggle */}
+            <button
+              className={`hud-dock-btn hud-btn-scores ${showScoreboard ? 'active' : ''}`}
+              onClick={() => setShowScoreboard((prev) => !prev)}
+              title={showScoreboard ? 'Hide Scores' : 'Show Scores'}
+              aria-label="Toggle Scoreboard"
+            >
+              <svg className="hud-svg-icon trophy-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+                <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+                <path d="M4 22h16" />
+                <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+                <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+                <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+              </svg>
+              <span className="btn-text">Scores</span>
+            </button>
+
+            <span className="hud-dock-divider" aria-hidden="true" />
+
+            {/* Floating Emoji Reaction Button & Picker */}
+            <div className="emoji-reaction-picker-container">
+              <button
+                className={`hud-dock-btn emoji-trigger-btn ${showEmojiPicker ? 'active' : ''}`}
+                onClick={() => setShowEmojiPicker(!showEmojiPicker)}
+                title="React with Emoji"
+                aria-label="Emoji Reactions"
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="10" />
+                  <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+                  <line x1="9" y1="9" x2="9.01" y2="9" />
+                  <line x1="15" y1="9" x2="15.01" y2="9" />
+                </svg>
+              </button>
+
+              {showEmojiPicker && (
+                <div className="emoji-picker-options glass-panel">
+                  {['😂', '😡', '😲', '👏'].map(emoji => (
+                    <button
+                      key={emoji}
+                      className="emoji-option-btn"
+                      onClick={() => {
+                        onSendReaction(emoji);
+                        setShowEmojiPicker(false);
+                      }}
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Text Chat Toggle (Multiplayer only) */}
+            {isMultiplayer && (
+              <div className="hud-chat-wrap">
+                <button
+                  className={`hud-dock-btn hud-btn-chat ${showChatPanel ? 'active' : ''}`}
+                  onClick={() => setShowChatPanel(!showChatPanel)}
+                  title="Toggle Chat"
+                  aria-label="Toggle Game Chat"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                  </svg>
+                </button>
+                {unreadCount > 0 && (
+                  <span className="hud-unread-badge">
+                    {unreadCount > 9 ? '9+' : unreadCount}
+                  </span>
+                )}
+              </div>
+            )}
+
+            {/* Voice Chat Buttons (Speaker & Mic, Multiplayer only) */}
+            {isMultiplayer && (
+              <>
+                <span className="hud-dock-divider" aria-hidden="true" />
+                <div className="hud-voice-group">
+                  {/* Speaker Button */}
+                  <button
+                    className={`hud-dock-btn hud-btn-voice ${isVoiceEnabled ? (isSpeakerMuted ? 'voice-muted' : 'voice-active') : ''}`}
+                    onClick={() => {
+                      if (!isVoiceEnabled) {
+                        toggleVoice();
+                      } else {
+                        toggleSpeakerMute();
+                      }
+                    }}
+                    onContextMenu={(e) => { e.preventDefault(); if (isVoiceEnabled) toggleVoice(); }}
+                    title={
+                      !isVoiceEnabled
+                        ? 'Enable Voice Chat'
+                        : isSpeakerMuted
+                        ? 'Unmute Speaker (Hear players)'
+                        : 'Mute Speaker (hold to disable voice)'
+                    }
+                    aria-label="Toggle Voice Speaker"
+                  >
+                    {isVoiceEnabled && !isSpeakerMuted ? (
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                        <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07" />
+                      </svg>
+                    ) : isVoiceEnabled && isSpeakerMuted ? (
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                        <line x1="23" y1="9" x2="17" y2="15" />
+                        <line x1="17" y1="9" x2="23" y2="15" />
+                      </svg>
+                    ) : (
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                      </svg>
+                    )}
+                  </button>
+
+                  {/* Microphone Button */}
+                  <button
+                    className={`hud-dock-btn hud-btn-voice ${isVoiceEnabled ? (isMuted ? 'voice-muted' : 'voice-active') : ''} ${isVoiceEnabled && !isMuted && speakingStates[currentPlayerId] ? 'speaking' : ''}`}
+                    onClick={() => {
+                      if (hasPermission === false) {
+                        showToast('Mic permission denied — allow Microphone in Android App Settings');
+                      }
+                      toggleMute();
+                    }}
+                    onContextMenu={(e) => { e.preventDefault(); if (isVoiceEnabled) toggleVoice(); }}
+                    title={
+                      !isVoiceEnabled
+                        ? 'Enable & Unmute Microphone'
+                        : isMuted
+                        ? 'Unmute Microphone'
+                        : 'Mute Microphone (right-click/hold to disable voice)'
+                    }
+                    aria-label="Toggle Microphone"
+                  >
+                    {isVoiceEnabled && !isMuted ? (
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                        <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                        <line x1="12" y1="19" x2="12" y2="23" />
+                        <line x1="8" y1="23" x2="16" y2="23" />
+                      </svg>
+                    ) : isVoiceEnabled && isMuted ? (
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                        <line x1="1" y1="1" x2="23" y2="23" />
+                        <path d="M9 9v3a3 3 0 0 0 5.12 2.12M15 9.34V4a3 3 0 0 0-5.94-.6" />
+                        <path d="M17 16.95A7 7 0 0 1 5 12v-2m14 0v2a7 7 0 0 1-.11 1.23" />
+                        <line x1="12" y1="19" x2="12" y2="23" />
+                        <line x1="8" y1="23" x2="16" y2="23" />
+                      </svg>
+                    ) : (
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                        <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                        <line x1="12" y1="19" x2="12" y2="23" />
+                        <line x1="8" y1="23" x2="16" y2="23" />
+                      </svg>
+                    )}
+                    {hasPermission === false && (
+                      <span className="hud-mic-perm-dot" />
+                    )}
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </header>
 
       {/* ── Mobile layout wrapper ─────────────────────────────────
            On mobile  → column: [opponents-strip] [game-field] [hand]
@@ -1456,13 +1553,17 @@ export const GameTable: React.FC<GameTableProps> = ({
                   isOpponentTurn={!!isOpponentTurn}
                   turnStartedAt={status === 'IN_PROGRESS' ? currentRound?.turnStartedAt : null}
                   serverTime={status === 'IN_PROGRESS' ? currentRound?.serverTime : null}
-                  speaking={!!(speakingStates[opp.id] && isVoiceEnabled)}
+                  speaking={!!(speakingStates[opp.id] && isVoiceEnabled && !mutedVoicePeers.has(opp.id))}
                   activeReaction={activeReactions[opp.id]}
                   revealHands={revealHands}
                   selectedBack={selectedBack}
                   cardGlowEnabled={cardGlowEnabled}
                   jokerRank={currentRound?.jokerRank || null}
                   avatarPic={getAvatarPic(opp, currentPlayerId)}
+                  canModerate={!!(isMultiplayer && !opp.isAi)}
+                  isVoiceMuted={mutedVoicePeers.has(opp.id)}
+                  isChatBlocked={blockedPlayers.has(opp.id)}
+                  onModerate={setModeratedOpponent}
                 />
               );
             })}
@@ -1479,13 +1580,17 @@ export const GameTable: React.FC<GameTableProps> = ({
                   isOpponentTurn={!!isOpponentTurn}
                   turnStartedAt={status === 'IN_PROGRESS' ? currentRound?.turnStartedAt : null}
                   serverTime={status === 'IN_PROGRESS' ? currentRound?.serverTime : null}
-                  speaking={!!(speakingStates[opp.id] && isVoiceEnabled)}
+                  speaking={!!(speakingStates[opp.id] && isVoiceEnabled && !mutedVoicePeers.has(opp.id))}
                   activeReaction={activeReactions[opp.id]}
                   revealHands={revealHands}
                   selectedBack={selectedBack}
                   cardGlowEnabled={cardGlowEnabled}
                   jokerRank={currentRound?.jokerRank || null}
                   avatarPic={getAvatarPic(opp, currentPlayerId)}
+                  canModerate={!!(isMultiplayer && !opp.isAi)}
+                  isVoiceMuted={mutedVoicePeers.has(opp.id)}
+                  isChatBlocked={blockedPlayers.has(opp.id)}
+                  onModerate={setModeratedOpponent}
                 />
               );
             })}
@@ -1656,8 +1761,9 @@ export const GameTable: React.FC<GameTableProps> = ({
                   {self?.ready ? 'Cancel Ready' : 'I am Ready'}
                 </button>
               ) : (
-                <div style={{ marginTop: '20px', padding: '12px', background: 'rgba(0, 255, 240, 0.1)', border: '1px solid rgba(0, 255, 240, 0.3)', color: 'var(--color-cyan)', borderRadius: '8px', textAlign: 'center', fontWeight: 800 }}>
-                  👁️ Spectating — Waiting for Players...
+                <div style={{ marginTop: '20px', padding: '12px', background: 'rgba(0, 255, 240, 0.1)', border: '1px solid rgba(0, 255, 240, 0.3)', color: 'var(--color-cyan)', borderRadius: '8px', textAlign: 'center', fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+                  <GameIcon name="eye" size={16} />
+                  <span>Spectating — Waiting for Players...</span>
                 </div>
               )}
             </div>
@@ -1694,7 +1800,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               {isSpectator && 'Spectating: Live Game View'}
               {!isSpectator && status === 'WAITING_FOR_PLAYERS' && 'Waiting to start... Click ready.'}
               {!isSpectator && isMyTurn && !hasDiscardedThisTurn && 'Your Turn: Select a card to Drop or Declare.'}
-              {!isSpectator && isMyTurn && hasDiscardedThisTurn && needsToDraw && 'Your Turn: Draw a card from the Draw Pile (bundle).'}
+              {!isSpectator && isMyTurn && hasDiscardedThisTurn && needsToDraw && 'Your Turn: Draw from Deck or Pick Dropped Card.'}
               {!isSpectator && !isMyTurn && status === 'IN_PROGRESS' && `Waiting for ${activePlayer ? activePlayer.name : ''}'s turn...`}
             </div>
           </div>
@@ -1709,7 +1815,8 @@ export const GameTable: React.FC<GameTableProps> = ({
           <div className="spectator-hud-panel glass-panel" style={{ width: '100%', minHeight: '70px', display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center', justifyContent: 'space-between', padding: '12px 20px', borderRadius: '12px', border: '1px solid rgba(0, 255, 240, 0.15)', background: 'rgba(0, 8, 12, 0.6)', boxShadow: '0 0 15px rgba(0, 255, 240, 0.05)', marginBottom: '20px', boxSizing: 'border-box' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', textAlign: 'left', minWidth: '200px', flex: '1' }}>
               <span style={{ fontSize: '0.9rem', color: 'var(--color-cyan)', fontWeight: 800, textShadow: '0 0 8px rgba(0,255,240,0.3)', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span>👁️ Spectating Mode</span>
+                <GameIcon name="eye" size={16} />
+                <span>Spectating Mode</span>
               </span>
               <span style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
                 Viewing live multiplayer match history and cards.
@@ -1721,7 +1828,10 @@ export const GameTable: React.FC<GameTableProps> = ({
                 style={{ margin: 0, padding: '8px 16px', fontSize: '0.85rem', minHeight: '36px', height: 'auto', border: '2px solid var(--color-cyan)', backgroundColor: revealHands ? 'rgba(0, 255, 240, 0.15)' : 'transparent', color: 'var(--color-cyan)', transition: 'var(--transition-smooth)', borderRadius: '8px', cursor: 'pointer', whiteSpace: 'nowrap', flexShrink: 0 }}
                 onClick={() => setRevealHands(!revealHands)}
               >
-                {revealHands ? '🙈 Hide Hands' : '👁️ Reveal Hands'}
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  <GameIcon name={revealHands ? 'eye-off' : 'eye'} size={15} />
+                  <span>{revealHands ? 'Hide Hands' : 'Reveal Hands'}</span>
+                </span>
               </button>
             </div>
           </div>
@@ -1733,7 +1843,7 @@ export const GameTable: React.FC<GameTableProps> = ({
                 onClick={sortHand} 
                 title="Sort hand by rank/value"
               >
-                <span>🔀</span> Sort
+                <GameIcon name="shuffle" size={14} /> Sort
               </button>
             )}
             {/* Hand Value Sum - Top Right Corner */}
@@ -1809,9 +1919,12 @@ export const GameTable: React.FC<GameTableProps> = ({
               className={selectedClientIds.length > 1 ? 'btn-danger' : 'btn-danger'}
               onClick={handleDiscardClick}
             >
-              {selectedClientIds.length > 1
-                ? `Drop All ${selectedClientIds.length} (${orderedHand.find(c => selectedClientIds.includes(c.clientId))?.rank}s) 🃏`
-                : 'Drop Card'}
+              {selectedClientIds.length > 1 ? (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  <span>{`Drop All ${selectedClientIds.length} (${orderedHand.find(c => selectedClientIds.includes(c.clientId))?.rank}s)`}</span>
+                  <GameIcon name="cards" size={15} />
+                </span>
+              ) : 'Drop Card'}
             </button>
           )}
 
@@ -1821,7 +1934,10 @@ export const GameTable: React.FC<GameTableProps> = ({
               className="btn-danger pulse-button-red"
               onClick={() => setShowDeclareConfirm(true)}
             >
-              Declare 🔔
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                <span>Declare</span>
+                <GameIcon name="bell" size={15} color="#ffffff" />
+              </span>
             </button>
           )}
 
@@ -1951,7 +2067,12 @@ export const GameTable: React.FC<GameTableProps> = ({
                     }
                   }}
                 >
-                  {tutorialStep === tutorialSteps.length - 1 ? 'Finish ✓' : 'Next →'}
+                  {tutorialStep === tutorialSteps.length - 1 ? (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                      <span>Finish</span>
+                      <GameIcon name="check" size={14} />
+                    </span>
+                  ) : 'Next →'}
                 </button>
               </div>
             </div>
@@ -2012,7 +2133,8 @@ export const GameTable: React.FC<GameTableProps> = ({
             background: 'rgba(255,255,255,0.01)'
           }}>
             <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 800, color: 'var(--color-cyan)', display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span>💬</span> Game Chat
+              <GameIcon name="chat" size={16} />
+              <span>Game Chat</span>
             </h3>
             <button 
               onClick={() => setShowChatPanel(false)}
@@ -2030,7 +2152,7 @@ export const GameTable: React.FC<GameTableProps> = ({
               display: 'flex', flexDirection: 'column', gap: '10px'
             }}
           >
-            <ChatMessagesList chatMessages={chatMessages} currentPlayerId={currentPlayerId} />
+            <ChatMessagesList chatMessages={visibleChatMessages} currentPlayerId={currentPlayerId} />
           </div>
 
           {/* Input Box */}
@@ -2072,6 +2194,55 @@ export const GameTable: React.FC<GameTableProps> = ({
               </svg>
             </button>
           </form>
+        </div>
+      )}
+
+      {/* Player Safety / Moderation Action Sheet */}
+      {moderatedOpponent && (
+        <div className="modal-overlay" onClick={() => setModeratedOpponent(null)}>
+          <div className="modal-content glass-panel app-sheet-modal" onClick={e => e.stopPropagation()} style={{ maxWidth: '320px', textAlign: 'center', padding: '22px' }}>
+            <h2 style={{ marginBottom: '6px', fontSize: '1.25rem' }}>{moderatedOpponent.name}</h2>
+            <p style={{ marginBottom: '18px', color: 'var(--color-text-muted)', fontSize: '0.85rem' }}>
+              Player voice &amp; chat controls
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <button
+                className="btn-secondary"
+                onClick={() => {
+                  const nextMuted = !mutedVoicePeers.has(moderatedOpponent.id);
+                  setMutedVoicePeers(setPeerVoiceMuted(moderatedOpponent.id, nextMuted));
+                  showToast(nextMuted ? `Muted ${moderatedOpponent.name}'s voice` : `Unmuted ${moderatedOpponent.name}'s voice`);
+                }}
+              >
+                {mutedVoicePeers.has(moderatedOpponent.id) ? 'Unmute Voice' : 'Mute Voice'}
+              </button>
+              <button
+                className="btn-secondary"
+                onClick={() => {
+                  const nextBlocked = !blockedPlayers.has(moderatedOpponent.id);
+                  setBlockedPlayers(setPlayerBlocked(moderatedOpponent.id, nextBlocked));
+                  showToast(nextBlocked ? `Blocked ${moderatedOpponent.name}'s chat` : `Unblocked ${moderatedOpponent.name}'s chat`);
+                }}
+              >
+                {blockedPlayers.has(moderatedOpponent.id) ? 'Unblock Chat' : 'Block Chat'}
+              </button>
+              <button
+                className="btn-danger"
+                onClick={() => {
+                  recordPlayerReport(moderatedOpponent.id, moderatedOpponent.name, 'Inappropriate chat or voice');
+                  setMutedVoicePeers(setPeerVoiceMuted(moderatedOpponent.id, true));
+                  setBlockedPlayers(setPlayerBlocked(moderatedOpponent.id, true));
+                  showToast(`Reported & muted ${moderatedOpponent.name}`);
+                  setModeratedOpponent(null);
+                }}
+              >
+                Report &amp; Mute Player
+              </button>
+              <button className="btn-secondary" onClick={() => setModeratedOpponent(null)}>
+                Close
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

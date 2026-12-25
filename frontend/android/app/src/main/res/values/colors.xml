@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="colorPrimary">#040814</color>
-    <color name="colorPrimaryDark">#040814</color>
-    <color name="colorAccent">#22d3ee</color>
-    <color name="statusBarColor">#040814</color>
+    <color name="colorPrimary">#022C22</color>
+    <color name="colorPrimaryDark">#011812</color>
+    <color name="colorAccent">#FBBF24</color>
+    <color name="statusBarColor">#022C22</color>
 </resources>

@@ -7769,6 +7769,58 @@ body.battery-saver .hud-btn-voice.speaking {
   text-shadow: 0 2px 4px rgba(0,0,0,0.6), 0 0 10px rgba(212, 175, 55, 0.8) !important;
 }
 
+/* ── Mythic Weekly Exclusive Card Backs ─────────────────── */
+.card-back-mythic_solar {
+  background: radial-gradient(circle at 30% 25%, #f59e0b 0%, #7c2d12 52%, #1a0704 100%) !important;
+  border: 2px solid #fde047 !important;
+  box-shadow: 0 4px 18px rgba(245, 158, 11, 0.65), inset 0 0 14px rgba(253, 224, 71, 0.35) !important;
+}
+.card-back-mythic_solar .card-back-pattern {
+  border-color: rgba(253, 224, 71, 0.45) !important;
+  background-image:
+    radial-gradient(circle, rgba(253, 224, 71, 0.22) 1.5px, transparent 1.5px),
+    linear-gradient(135deg, rgba(251, 146, 60, 0.14) 25%, transparent 25%) !important;
+  background-size: 14px 14px, 20px 20px !important;
+  background-color: transparent !important;
+}
+.card-back-mythic_solar .card-back-logo {
+  color: #fef08a !important;
+  text-shadow: 0 0 12px rgba(253, 224, 71, 0.95) !important;
+}
+
+.card-back-mythic_aurora {
+  background: linear-gradient(135deg, #06b6d4 0%, #4f46e5 52%, #0f172a 100%) !important;
+  border: 2px solid #5eead4 !important;
+  box-shadow: 0 4px 18px rgba(94, 234, 212, 0.55), inset 0 0 14px rgba(167, 139, 250, 0.35) !important;
+}
+.card-back-mythic_aurora .card-back-pattern {
+  border-color: rgba(94, 234, 212, 0.4) !important;
+  background-image: repeating-linear-gradient(60deg, rgba(94, 234, 212, 0.12) 0px, rgba(94, 234, 212, 0.12) 2px, transparent 2px, transparent 10px) !important;
+  background-color: transparent !important;
+}
+.card-back-mythic_aurora .card-back-logo {
+  color: #a5f3fc !important;
+  text-shadow: 0 0 12px rgba(94, 234, 212, 0.9) !important;
+}
+
+.card-back-mythic_imperial {
+  background: linear-gradient(145deg, #1e1b4b 0%, #090d16 65%, #312e81 100%) !important;
+  border: 2px solid #e2e8f0 !important;
+  box-shadow: 0 4px 18px rgba(226, 232, 240, 0.4), inset 0 0 14px rgba(251, 191, 36, 0.3) !important;
+}
+.card-back-mythic_imperial .card-back-pattern {
+  border-color: rgba(251, 191, 36, 0.4) !important;
+  background-image:
+    linear-gradient(45deg, rgba(251, 191, 36, 0.1) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(251, 191, 36, 0.1) 25%, transparent 25%) !important;
+  background-size: 16px 16px !important;
+  background-color: transparent !important;
+}
+.card-back-mythic_imperial .card-back-logo {
+  color: #fde68a !important;
+  text-shadow: 0 0 10px rgba(253, 230, 138, 0.85) !important;
+}
+
 
 /* ── Table Felts ───────────────────────────────────────── */
 .game-table-container.felt-emerald_green {
@@ -7780,11 +7832,23 @@ body.battery-saver .hud-btn-voice.speaking {
 .game-table-container.felt-cyber_purple {
   background: radial-gradient(circle at center, #23083e 0%, #07010f 100%) !important;
 }
+.game-table-container.felt-mythic_imperial {
+  background: radial-gradient(circle at center, #2d2107 0%, #090602 100%) !important;
+}
+.game-table-container.felt-mythic_abyss {
+  background: radial-gradient(circle at center, #062f3b 0%, #020814 100%) !important;
+}
+.game-table-container.felt-mythic_crimson {
+  background: radial-gradient(circle at center, #3b0812 0%, #0d0205 100%) !important;
+}
 
 /* Subtle felt texture overlay for premium feel */
 .game-table-container.felt-royal_blue::after,
 .game-table-container.felt-cyber_purple::after,
-.game-table-container.felt-emerald_green::after {
+.game-table-container.felt-emerald_green::after,
+.game-table-container.felt-mythic_imperial::after,
+.game-table-container.felt-mythic_abyss::after,
+.game-table-container.felt-mythic_crimson::after {
   content: '';
   position: absolute;
   inset: 0;

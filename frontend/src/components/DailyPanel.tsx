@@ -7,8 +7,12 @@ import {
   getDailyRewardForDay,
   getDailyRewardsForState,
   getTimeUntilMidnightText,
+  claimDoubleDailyReward,
+  restoreBrokenStreak,
+  getTodayDateKey,
 } from '../utils/dailySystem';
 import type { DailyState, DailyReward } from '../utils/dailySystem';
+import { isNativeAdMobAvailable, showRewardedCoinAd } from '../services/admobService';
 import { hapticMedium, hapticSelection } from '../utils/haptics';
 import { soundEffects } from '../utils/soundEffects';
 import { GameIcon } from './GameIcon';
@@ -23,6 +27,8 @@ export const DailyPanel: React.FC<DailyPanelProps> = ({ onBack, onStateChange })
   const [state, setState] = useState<DailyState>(() => initDailyState());
   const [claimingId, setClaimingId] = useState<string | null>(null);
   const [resetText, setResetText] = useState<string>(() => getTimeUntilMidnightText());
+  const [adLoading, setAdLoading] = useState<boolean>(false);
+  const [adNotice, setAdNotice] = useState<string | null>(null);
   const [unlockedBanner, setUnlockedBanner] = useState<{
     label: string;
     unlockType: 'cardBack' | 'avatarPic';
@@ -93,6 +99,59 @@ export const DailyPanel: React.FC<DailyPanelProps> = ({ onBack, onStateChange })
     onStateChange?.();
   };
 
+  const canDoubleToday =
+    isNativeAdMobAvailable() &&
+    state.todayRewardClaimed &&
+    todayReward.coinValue > 0 &&
+    state.todayRewardDoubledDate !== getTodayDateKey();
+
+  const handleDoubleDailyWithAd = async () => {
+    if (adLoading || !canDoubleToday) return;
+    hapticSelection();
+    setAdLoading(true);
+    setAdNotice(null);
+    const result = await showRewardedCoinAd();
+    setAdLoading(false);
+    if (result.rewarded) {
+      const updated = claimDoubleDailyReward(todayReward.coinValue);
+      setState(updated);
+      onStateChange?.();
+      hapticMedium();
+      soundEffects.playWin();
+      setAdNotice(`+${todayReward.coinValue} Bonus Coins claimed!`);
+    } else if (result.error) {
+      setAdNotice(result.error);
+    }
+    setTimeout(() => setAdNotice(null), 3500);
+  };
+
+  const canRescueStreak =
+    isNativeAdMobAvailable() &&
+    !!state.brokenStreakBackup &&
+    state.brokenStreakBackup.brokenDate === getTodayDateKey() &&
+    state.brokenStreakBackup.previousStreak >= 2 &&
+    !state.todayRewardClaimed;
+
+  const handleRescueStreakWithAd = async () => {
+    if (adLoading || !canRescueStreak) return;
+    hapticSelection();
+    setAdLoading(true);
+    setAdNotice(null);
+    const result = await showRewardedCoinAd();
+    setAdLoading(false);
+    if (result.rewarded) {
+      const updated = restoreBrokenStreak();
+      setState(updated);
+      onStateChange?.();
+      hapticMedium();
+      soundEffects.playWin();
+      setAdNotice(`Streak rescued! Welcome back to Day ${updated.streakDay}!`);
+    } else if (result.error) {
+      setAdNotice(result.error);
+    }
+    setTimeout(() => setAdNotice(null), 4000);
+  };
+
   const handleClaimMission = (id: string) => {
     hapticMedium();
     soundEffects.playClick();
@@ -145,6 +204,39 @@ export const DailyPanel: React.FC<DailyPanelProps> = ({ onBack, onStateChange })
               {state.todayRewardClaimed ? `Next: ${resetText}` : `Day ${displayDay}/7`}
             </span>
           </div>
+
+          {canRescueStreak && state.brokenStreakBackup && (
+            <div
+              className="glass-panel"
+              style={{
+                padding: '12px 14px',
+                borderRadius: '14px',
+                border: '1px solid rgba(248, 113, 113, 0.45)',
+                background: 'linear-gradient(135deg, rgba(239, 68, 68, 0.14) 0%, rgba(15, 23, 42, 0.72) 100%)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '10px',
+              }}
+            >
+              <div style={{ textAlign: 'left', flex: '1 1 auto', minWidth: 0 }}>
+                <div style={{ fontSize: '0.88rem', fontWeight: 800, color: '#fca5a5', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                  <GameIcon name="flame" size={15} /> Day {state.brokenStreakBackup.previousStreak} Streak Lost!
+                </div>
+                <div style={{ fontSize: '0.75rem', color: 'var(--color-text-muted)' }}>
+                  Watch an ad before claiming to restore Day {state.brokenStreakBackup.previousStreak + 1}.
+                </div>
+              </div>
+              <button
+                className="shop-btn-buy buyable"
+                style={{ width: 'auto', flexShrink: 0, padding: '8px 12px', fontSize: '0.78rem', whiteSpace: 'nowrap' }}
+                onClick={handleRescueStreakWithAd}
+                disabled={adLoading}
+              >
+                {adLoading ? 'Loading...' : 'Save Streak'}
+              </button>
+            </div>
+          )}
 
           {/* 7-day calendar strip */}
           <div className="daily-strip">
@@ -231,6 +323,25 @@ export const DailyPanel: React.FC<DailyPanelProps> = ({ onBack, onStateChange })
               )}
             </span>
           </button>
+
+          {canDoubleToday && (
+            <button
+              className="daily-claim-btn claimable"
+              style={{ marginTop: '10px', background: 'linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%)', color: '#040814' }}
+              onClick={handleDoubleDailyWithAd}
+              disabled={adLoading}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', justifyContent: 'center' }}>
+                <GameIcon name="coin" size={16} />
+                {adLoading ? 'Loading Ad...' : `Watch Ad for 2x (+${todayReward.coinValue} Coins)`}
+              </span>
+            </button>
+          )}
+          {adNotice && (
+            <p style={{ margin: '8px 0 0', fontSize: '0.8rem', color: 'var(--color-gold)', textAlign: 'center', fontWeight: 700 }}>
+              {adNotice}
+            </p>
+          )}
         </div>
 
         {/* ── SECTION 2: Daily Missions ────────────────────── */}

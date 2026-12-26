@@ -2,7 +2,13 @@ import React, { useState, useEffect, useMemo } from 'react';
 import type { SanitizedGame } from '../hooks/useWebSocket';
 import { processGameEndStats, saveMatchToHistory } from '../utils/statsSystem';
 import type { PlayerStats } from '../utils/statsSystem';
-import { recordGameResult } from '../utils/dailySystem';
+import { recordGameResult, grantBonusCoins } from '../utils/dailySystem';
+import {
+  isNativeAdMobAvailable,
+  maybeShowPostMatchInterstitial,
+  showRewardedCoinAd,
+} from '../services/admobService';
+import { soundEffects } from '../utils/soundEffects';
 import { AvatarImage } from './AvatarImage';
 import { getAvatarPic } from '../utils/gameHelpers';
 import { GameIcon } from './GameIcon';
@@ -24,6 +30,33 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
 }) => {
   const [showLeaveConfirm, setShowLeaveConfirm] = useState<boolean>(false);
   const [statsResults, setStatsResults] = useState<PlayerStats | null>(null);
+  const [adClaimed, setAdClaimed] = useState<boolean>(
+    () => localStorage.getItem(`ad_bonus_game_${gameState.gameId}`) === 'true'
+  );
+  const [adLoading, setAdLoading] = useState<boolean>(false);
+  const [adNotice, setAdNotice] = useState<string | null>(null);
+
+  const handleWatchMatchBonusAd = async () => {
+    if (adLoading || adClaimed) return;
+    setAdLoading(true);
+    setAdNotice(null);
+    const result = await showRewardedCoinAd();
+    setAdLoading(false);
+    if (result.rewarded) {
+      grantBonusCoins(100);
+      localStorage.setItem(`ad_bonus_game_${gameState.gameId}`, 'true');
+      setAdClaimed(true);
+      soundEffects.playWin();
+      setAdNotice('+100 Bonus Coins added!');
+    } else if (result.error) {
+      setAdNotice(result.error);
+    }
+  };
+
+  const handleExitWithAd = async (callback: () => void) => {
+    await maybeShowPostMatchInterstitial(isMultiplayerGame);
+    callback();
+  };
   // Read once on mount — battery saver never changes mid-game
   const isBatterySaver = useMemo(() => localStorage.getItem('batterySaverEnabled') === 'true', []);
 
@@ -370,11 +403,44 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
           </div>
         )}
 
+        {isNativeAdMobAvailable() && (
+          <div style={{ margin: '12px 0 4px', textAlign: 'center' }}>
+            <button
+              className="btn-secondary"
+              style={{
+                width: '100%',
+                borderColor: adClaimed ? 'rgba(52, 211, 153, 0.35)' : 'rgba(251, 191, 36, 0.45)',
+                color: adClaimed ? 'var(--color-green)' : 'var(--color-gold)',
+                background: adClaimed ? 'rgba(52, 211, 153, 0.08)' : 'rgba(251, 191, 36, 0.1)',
+                fontWeight: 800,
+              }}
+              onClick={handleWatchMatchBonusAd}
+              disabled={adLoading || adClaimed}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', justifyContent: 'center' }}>
+                <GameIcon name={adClaimed ? 'check' : 'coin'} size={16} />
+                <span>
+                  {adClaimed
+                    ? '+100 Bonus Coins Claimed'
+                    : adLoading
+                      ? 'Loading Ad...'
+                      : 'Watch Ad for +100 Bonus Coins'}
+                </span>
+              </span>
+            </button>
+            {adNotice && (
+              <p style={{ margin: '6px 0 0', fontSize: '0.8rem', color: 'var(--color-gold)', fontWeight: 700 }}>
+                {adNotice}
+              </p>
+            )}
+          </div>
+        )}
+
         <div className="game-over-buttons">
           {(!isMultiplayerGame || gameState.hostId === currentPlayerId) ? (
             <button
               className="btn-primary"
-              onClick={onPlayAgain}
+              onClick={() => void handleExitWithAd(onPlayAgain)}
               disabled={hasPlayerLeft}
             >
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', justifyContent: 'center' }}>
@@ -388,7 +454,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
             </button>
           )}
           {hasPlayerLeft ? (
-            <button className="btn-secondary" onClick={onMainMenu}>
+            <button className="btn-secondary" onClick={() => void handleExitWithAd(onMainMenu)}>
               Exit Match
             </button>
           ) : (
@@ -408,7 +474,7 @@ export const GameOverModal: React.FC<GameOverModalProps> = ({
             </p>
             <div style={{ display: 'flex', gap: '12px', justifyContent: 'center' }}>
               <button className="btn-secondary" onClick={() => setShowLeaveConfirm(false)} style={{ flex: 1, padding: '14px 20px', fontSize: '1rem' }}>Cancel</button>
-              <button className="btn-danger" onClick={() => { setShowLeaveConfirm(false); onMainMenu(); }} style={{ flex: 1, padding: '14px 20px', fontSize: '1rem' }}>Leave</button>
+              <button className="btn-danger" onClick={() => { setShowLeaveConfirm(false); void handleExitWithAd(onMainMenu); }} style={{ flex: 1, padding: '14px 20px', fontSize: '1rem' }}>Leave</button>
             </div>
           </div>
         </div>

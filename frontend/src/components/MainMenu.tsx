@@ -4,7 +4,7 @@ import { isLowEndDevice } from '../utils/gameHelpers';
 import { savePersistentItem } from '../utils/persistentStorage';
 import { getLocalStats, resetLocalStats, saveLocalStats, getMatchHistory } from '../utils/statsSystem';
 import type { PlayerStats } from '../utils/statsSystem';
-import { hasUnclaimedDaily, getDailyState, equipShopItem, initDailyState } from '../utils/dailySystem';
+import { hasUnclaimedDaily, getDailyState, equipShopItem, initDailyState, isCardBackAccessible, getCardBackTrialRemainingMs, isTableFeltAccessible, getTableFeltTrialRemainingMs, getCurrentMythicWeeklySet } from '../utils/dailySystem';
 import { soundEffects } from '../utils/soundEffects';
 import { hapticTap, hapticSelection } from '../utils/haptics';
 import { AvatarImage } from './AvatarImage';
@@ -47,22 +47,22 @@ interface ShopItem {
 
 const CARD_BACKS: ShopItem[] = [
   { id: 'classic', name: 'Classic Red', description: 'The timeless standard layout', price: 0 },
-  { id: 'neon', name: 'Neon Cyber', description: 'Vibrant glowing grid from the future', price: 500 },
-  { id: 'holographic', name: 'Holographic Aura', description: 'Shimmering pastel rainbow shifting light', price: 750 },
-  { id: 'wood', name: 'Classic Wood', description: 'Ornate polished mahogany wood pattern', price: 1000 },
-  { id: 'emerald', name: 'Emerald Forest', description: 'Rich green luxury marble with gold veins', price: 1000 },
-  { id: 'amethyst', name: 'Amethyst Geode', description: 'Deep purple crystalline texture with shimmering light', price: 1250 },
-  { id: 'ruby', name: 'Ruby Heart', description: 'Crimson red metallic plate with glowing heartbeat line', price: 1500 },
-  { id: 'sapphire', name: 'Ocean Sapphire', description: 'Royal blue waves with silver accents', price: 1750 },
-  { id: 'steampunk', name: 'Steampunk Brass', description: 'Ornate bronze gears and copper piping style', price: 2000 },
-  { id: 'cyberpunk', name: 'Cyberpunk Glitch', description: 'Glitchy neon green and static lines', price: 2500 },
-  { id: 'prism', name: 'Rainbow Prism', description: 'Shifting light spectrum and geometric shards', price: 3000 },
-  { id: 'matrix', name: 'Matrix Code', description: 'Falling green digital rain code', price: 3500 },
-  { id: 'lava', name: 'Volcanic Lava', description: 'Glowing orange molten magma flows', price: 4000 },
-  { id: 'cosmic', name: 'Cosmic Nebula', description: 'Swirling starry galaxy background', price: 4500 },
-  { id: 'gold', name: 'Golden Royal', description: 'Prestigious golden filigree and ornate details', price: 5000 },
-  { id: 'obsidian', name: 'Dark Obsidian', description: 'Stealth charcoal texture with purple neon pulses', price: 6000 },
-  { id: 'dragon_scale', name: 'Dragon Scale', description: 'Scaled fire-breathing red reptile armor plate', price: 7500 },
+  { id: 'neon', name: 'Neon Cyber', description: 'Vibrant glowing grid from the future', price: 840 },
+  { id: 'holographic', name: 'Holographic Aura', description: 'Shimmering pastel rainbow shifting light', price: 1260 },
+  { id: 'wood', name: 'Classic Wood', description: 'Ornate polished mahogany wood pattern', price: 1680 },
+  { id: 'emerald', name: 'Emerald Forest', description: 'Rich green luxury marble with gold veins', price: 1680 },
+  { id: 'amethyst', name: 'Amethyst Geode', description: 'Deep purple crystalline texture with shimmering light', price: 2100 },
+  { id: 'ruby', name: 'Ruby Heart', description: 'Crimson red metallic plate with glowing heartbeat line', price: 2520 },
+  { id: 'sapphire', name: 'Ocean Sapphire', description: 'Royal blue waves with silver accents', price: 2940 },
+  { id: 'steampunk', name: 'Steampunk Brass', description: 'Ornate bronze gears and copper piping style', price: 3360 },
+  { id: 'cyberpunk', name: 'Cyberpunk Glitch', description: 'Glitchy neon green and static lines', price: 4200 },
+  { id: 'prism', name: 'Rainbow Prism', description: 'Shifting light spectrum and geometric shards', price: 5040 },
+  { id: 'matrix', name: 'Matrix Code', description: 'Falling green digital rain code', price: 5880 },
+  { id: 'lava', name: 'Volcanic Lava', description: 'Glowing orange molten magma flows', price: 6720 },
+  { id: 'cosmic', name: 'Cosmic Nebula', description: 'Swirling starry galaxy background', price: 7560 },
+  { id: 'gold', name: 'Golden Royal', description: 'Prestigious golden filigree and ornate details', price: 8400 },
+  { id: 'obsidian', name: 'Dark Obsidian', description: 'Stealth charcoal texture with purple neon pulses', price: 10080 },
+  { id: 'dragon_scale', name: 'Dragon Scale', description: 'Scaled fire-breathing red reptile armor plate', price: 12600 },
 ];
 
 
@@ -836,8 +836,8 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                 <p>Microphone access is strictly optional and used only for peer-to-peer WebRTC voice chat when you enable or unmute voice inside a multiplayer match. Audio is never recorded or stored on our servers.</p>
               </div>
               <div className="mm-rule-block">
-                <div className="mm-rule-heading" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><GameIcon name="bell" size={16} /> Notifications &amp; No Ads</div>
-                <p>Optional daily play reminders are scheduled locally on your device. Five Cards contains no third-party ad networks and never sells your data.</p>
+                <div className="mm-rule-heading" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><GameIcon name="bell" size={16} /> Notifications &amp; Advertising</div>
+                <p>Optional daily play reminders are scheduled locally on your device. Five Cards uses Google AdMob for optional rewarded coin videos and light post-match ads, which may use your device's Advertising ID in accordance with Google's privacy policy. We never sell your data.</p>
               </div>
               <div className="mm-rule-block">
                 <div className="mm-rule-heading" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}><GameIcon name="trash" size={16} /> Your Control</div>
@@ -1234,8 +1234,13 @@ export const MainMenu: React.FC<MainMenuProps> = ({
         {view === 'edit-profile' && (() => {
           const dailySnapshot = getDailyState();
           const unlockedPics = dailySnapshot.unlockedAvatarPics || ['none', 'cat'];
-          const unlockedCardBacks = dailySnapshot.unlockedCardBacks || ['classic'];
-          const unlockedFelts = dailySnapshot.unlockedTableFelts || ['emerald_green'];
+          const weeklyMythic = getCurrentMythicWeeklySet();
+          const cardBacksWithMythic = CARD_BACKS.some(c => c.id === weeklyMythic.cardBack.id)
+            ? CARD_BACKS
+            : [...CARD_BACKS, { ...weeklyMythic.cardBack, price: 0 }];
+          const feltsWithMythic = TABLE_FELTS.some(f => f.id === weeklyMythic.tableFelt.id)
+            ? TABLE_FELTS
+            : [...TABLE_FELTS, weeklyMythic.tableFelt];
           return (
           <div className="mm-form-panel glass-panel" style={{ width: 'min(500px, 96vw)', maxHeight: 'calc(100vh - 70px)', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
             <button className="mm-back-btn" onClick={() => navigate('main')}>← Back</button>
@@ -1303,8 +1308,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               <div className="mm-field">
                 <label className="mm-field-label">Card Backs</label>
                 <div className="profile-edit-grid">
-                  {CARD_BACKS.map((item) => {
-                    const isUnlocked = unlockedCardBacks.includes(item.id);
+                  {cardBacksWithMythic.map((item) => {
+                    const isUnlocked = isCardBackAccessible(dailySnapshot, item.id);
+                    const isTrial = !dailySnapshot.unlockedCardBacks.includes(item.id) && getCardBackTrialRemainingMs(dailySnapshot, item.id) > 0;
                     const isSelected = tempCardBack === item.id;
                     return (
                       <div
@@ -1322,7 +1328,7 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                             <span style={{ fontSize: '0.55rem', fontWeight: 900 }}>5T</span>
                           </div>
                         </div>
-                        <span className="item-label">{item.name}</span>
+                        <span className="item-label">{isTrial ? `${item.name} (24h)` : item.name}</span>
                         {!isUnlocked && <span className="lock-icon"><GameIcon name="lock" size={13} /></span>}
                       </div>
                     );
@@ -1334,8 +1340,9 @@ export const MainMenu: React.FC<MainMenuProps> = ({
               <div className="mm-field">
                 <label className="mm-field-label">Table Felts</label>
                 <div className="profile-edit-grid">
-                  {TABLE_FELTS.map((item) => {
-                    const isUnlocked = unlockedFelts.includes(item.id);
+                  {feltsWithMythic.map((item) => {
+                    const isUnlocked = isTableFeltAccessible(dailySnapshot, item.id);
+                    const isTrialFelt = !(dailySnapshot.unlockedTableFelts || ['emerald_green']).includes(item.id) && getTableFeltTrialRemainingMs(dailySnapshot, item.id) > 0;
                     const isSelected = tempTableFelt === item.id;
                     return (
                       <div
@@ -1359,12 +1366,13 @@ export const MainMenu: React.FC<MainMenuProps> = ({
                             overflow: 'hidden',
                             background: item.id === 'emerald_green' ? 'radial-gradient(circle at center, #0c2b1e 0%, #030f0a 100%)' :
                                         item.id === 'royal_blue' ? 'radial-gradient(circle at center, #081d3d 0%, #020712 100%)' :
-                                        'radial-gradient(circle at center, #23083e 0%, #07010f 100%)'
+                                        item.id === 'cyber_purple' ? 'radial-gradient(circle at center, #23083e 0%, #07010f 100%)' :
+                                        weeklyMythic.tableFelt.previewGradient
                           }}
                         >
                           <div style={{ position: 'absolute', inset: 0, opacity: 0.05, backgroundImage: 'radial-gradient(#ffffff 25%, transparent 25%), radial-gradient(#ffffff 25%, transparent 25%)', backgroundSize: '4px 4px', backgroundPosition: '0 0, 2px 2px', pointerEvents: 'none' }} />
                         </div>
-                        <span className="item-label">{item.name}</span>
+                        <span className="item-label">{isTrialFelt ? `${item.name} (24h)` : item.name}</span>
                         {!isUnlocked && <span className="lock-icon"><GameIcon name="lock" size={13} /></span>}
                       </div>
                     );

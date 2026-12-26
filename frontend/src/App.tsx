@@ -8,6 +8,7 @@ import { soundEffects } from './utils/soundEffects';
 import { checkForUpdates } from "./services/updateChecker";
 import { initPersistentStorage, savePersistentItem } from "./utils/persistentStorage";
 import { setupLocalNotifications } from "./utils/localNotifications";
+import { initializeAdMob } from "./services/admobService";
 import { getLocalStats, saveLocalStats, getMatchHistory } from './utils/statsSystem';
 import { pullAndMergeStats } from './services/statsSync';
 import type { UpdateInfo } from './utils/gameHelpers';
@@ -260,8 +261,9 @@ export const App: React.FC = () => {
       }
       setPlayerId(id);
 
-      // Schedule native local reminders asynchronously so permission prompts never block app startup
+      // Schedule native local reminders and initialize AdMob asynchronously
       void setupLocalNotifications().catch(() => {});
+      void initializeAdMob().catch(() => {});
 
       // Restore offline game immediately even when device has no internet connection
       const activeGameId = localStorage.getItem('activeGameId');

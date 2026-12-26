@@ -35,16 +35,20 @@ export interface DailyState {
   lastLoginDate: string;          // 'YYYY-MM-DD'
   lastClaimedDate?: string;       // 'YYYY-MM-DD'
   todayRewardClaimed: boolean;
+  todayRewardDoubledDate?: string;// 'YYYY-MM-DD' when 2x AdMob bonus was claimed
   missions: DailyMission[];
   missionsDate: string;           // Date missions were generated for
   coins: number;                  // Running coin balance
   lastProcessedGameId?: string;   // Guard against double-counting a game
+  brokenStreakBackup?: { previousStreak: number; brokenDate: string } | null;
   unlockedCardBacks: string[];
+  trialCardBacks?: Record<string, number>; // cardBackId -> epoch ms expiry
   unlockedAvatars: string[];
   unlockedAvatarPics: string[];
   selectedCardBack: string;
   selectedAvatar: string;
   unlockedTableFelts?: string[];
+  trialTableFelts?: Record<string, number>; // tableFeltId -> epoch ms expiry
   selectedTableFelt?: string;
   avatarMigrationV1Done?: boolean;
 }
@@ -274,12 +278,15 @@ function createDefault(): DailyState {
     missionsDate: '',
     coins: 0,
     unlockedCardBacks: ['classic'],
+    trialCardBacks: {},
     unlockedAvatars: ['none'],
     unlockedAvatarPics: ['none', 'cat'],
     selectedCardBack: 'classic',
     selectedAvatar: 'none',
     unlockedTableFelts: ['emerald_green'],
+    trialTableFelts: {},
     selectedTableFelt: 'emerald_green',
+    brokenStreakBackup: null,
   };
 }
 
@@ -313,9 +320,51 @@ function loadState(): DailyState {
       if (!state.unlockedTableFelts || state.unlockedTableFelts.length === 0) {
         state.unlockedTableFelts = ['emerald_green'];
       }
+      if (!state.trialCardBacks || typeof state.trialCardBacks !== 'object') {
+        state.trialCardBacks = {};
+      }
+      if (!state.trialTableFelts || typeof state.trialTableFelts !== 'object') {
+        state.trialTableFelts = {};
+      }
+
+      // Prune expired 1-day trials and revert expired equipped trials cleanly
+      const now = Date.now();
+      let prunedTrial = false;
+      const activeTrials: Record<string, number> = {};
+      for (const [id, expiresAt] of Object.entries(state.trialCardBacks)) {
+        if (typeof expiresAt === 'number' && expiresAt > now && !state.unlockedCardBacks.includes(id)) {
+          activeTrials[id] = expiresAt;
+        } else {
+          prunedTrial = true;
+        }
+      }
+      state.trialCardBacks = activeTrials;
+
+      const activeFeltTrials: Record<string, number> = {};
+      for (const [id, expiresAt] of Object.entries(state.trialTableFelts)) {
+        if (typeof expiresAt === 'number' && expiresAt > now && !state.unlockedTableFelts.includes(id)) {
+          activeFeltTrials[id] = expiresAt;
+        } else {
+          prunedTrial = true;
+        }
+      }
+      state.trialTableFelts = activeFeltTrials;
+
       if (!state.selectedCardBack) state.selectedCardBack = 'classic';
+      if (!state.unlockedCardBacks.includes(state.selectedCardBack) && !activeTrials[state.selectedCardBack]) {
+        state.selectedCardBack = 'classic';
+        prunedTrial = true;
+      }
       if (!state.selectedAvatar) state.selectedAvatar = 'none';
       if (!state.selectedTableFelt) state.selectedTableFelt = 'emerald_green';
+      if (!state.unlockedTableFelts.includes(state.selectedTableFelt) && !activeFeltTrials[state.selectedTableFelt]) {
+        state.selectedTableFelt = 'emerald_green';
+        prunedTrial = true;
+      }
+
+      if (prunedTrial) {
+        saveState(state);
+      }
       return state;
     }
   } catch { /* ignore */ }
@@ -364,11 +413,22 @@ export function initDailyState(): DailyState {
         state.streakDay = Math.max(1, state.streakDay);
       }
     } else {
-      // Streak broken (gap >= 2 days) — reset to Day 1
+      // Streak broken (gap >= 2 days) — preserve previous streak for same-day ad rescue before resetting to Day 1
+      const prevStreak = state.streakDay || 1;
+      if (prevStreak >= 2) {
+        state.brokenStreakBackup = { previousStreak: prevStreak, brokenDate: today };
+      } else {
+        state.brokenStreakBackup = null;
+      }
       state.streakDay = 1;
     }
     state.lastLoginDate = today;
     state.todayRewardClaimed = state.lastClaimedDate === today;
+    dirty = true;
+  }
+
+  if (state.brokenStreakBackup && state.brokenStreakBackup.brokenDate !== today) {
+    state.brokenStreakBackup = null;
     dirty = true;
   }
 
@@ -709,6 +769,7 @@ export function claimDailyReward(): DailyState {
     lastLoginDate: today,
     lastClaimedDate: today,
     todayRewardClaimed: true,
+    brokenStreakBackup: null,
     coins: state.coins + reward.coinValue,
     unlockedCardBacks: nextUnlockedCardBacks,
     unlockedAvatars: nextUnlockedAvatars,
@@ -717,8 +778,6 @@ export function claimDailyReward(): DailyState {
   saveState(state);
   return state;
 }
-
-
 
 /** Claim a completed mission by id. Returns updated state. */
 export function claimMission(missionId: string): DailyState {
@@ -816,6 +875,11 @@ export function purchaseShopItem(itemType: 'cardBack' | 'avatar' | 'tableFelt' |
   if (itemType === 'cardBack') {
     if (state.unlockedCardBacks.includes(itemId)) return state;
     state.unlockedCardBacks = [...state.unlockedCardBacks, itemId];
+    if (state.trialCardBacks && itemId in state.trialCardBacks) {
+      const nextTrials = { ...state.trialCardBacks };
+      delete nextTrials[itemId];
+      state.trialCardBacks = nextTrials;
+    }
   } else if (itemType === 'avatar') {
     if (state.unlockedAvatars.includes(itemId)) return state;
     state.unlockedAvatars = [...state.unlockedAvatars, itemId];
@@ -839,7 +903,7 @@ export function equipShopItem(itemType: 'cardBack' | 'avatar' | 'tableFelt' | 'a
   const state = loadState();
   
   if (itemType === 'cardBack') {
-    if (!state.unlockedCardBacks.includes(itemId)) return state;
+    if (!isCardBackAccessible(state, itemId)) return state;
     state.selectedCardBack = itemId;
   } else if (itemType === 'avatar') {
     if (!state.unlockedAvatars.includes(itemId)) return state;
@@ -850,10 +914,197 @@ export function equipShopItem(itemType: 'cardBack' | 'avatar' | 'tableFelt' | 'a
     localStorage.setItem('selected_avatar_pic', itemId);
   } else if (itemType === 'tableFelt') {
     if (!state.unlockedTableFelts) state.unlockedTableFelts = ['emerald_green'];
-    if (!state.unlockedTableFelts.includes(itemId)) return state;
+    if (!isTableFeltAccessible(state, itemId)) return state;
     state.selectedTableFelt = itemId;
   }
   
   saveState(state);
   return state;
+}
+
+/** Add bonus coins (e.g. from rewarded ads or promo bonuses). */
+export function grantBonusCoins(amount: number): DailyState {
+  const safeAmount = Math.max(0, Math.floor(amount));
+  const state = initDailyState();
+  if (safeAmount === 0) return state;
+  const updated: DailyState = {
+    ...state,
+    coins: state.coins + safeAmount,
+  };
+  saveState(updated);
+  return updated;
+}
+
+/** Doubles today's login coin reward once per day after watching a rewarded ad. */
+export function claimDoubleDailyReward(bonusCoins: number): DailyState {
+  const safeBonus = Math.max(0, Math.floor(bonusCoins));
+  const state = initDailyState();
+  const today = getTodayStr();
+  if (!state.todayRewardClaimed || state.todayRewardDoubledDate === today || safeBonus === 0) {
+    return state;
+  }
+  const updated: DailyState = {
+    ...state,
+    coins: state.coins + safeBonus,
+    todayRewardDoubledDate: today,
+  };
+  saveState(updated);
+  return updated;
+}
+
+export function getTodayDateKey(): string {
+  return getTodayStr();
+}
+
+export const ONE_DAY_TRIAL_MS = 24 * 60 * 60 * 1000;
+
+export function getCardBackTrialRemainingMs(state: DailyState, itemId: string, now = Date.now()): number {
+  if (state.unlockedCardBacks.includes(itemId)) return 0;
+  const expiresAt = state.trialCardBacks?.[itemId] ?? 0;
+  return expiresAt > now ? expiresAt - now : 0;
+}
+
+export function isCardBackAccessible(state: DailyState, itemId: string, now = Date.now()): boolean {
+  return state.unlockedCardBacks.includes(itemId) || getCardBackTrialRemainingMs(state, itemId, now) > 0;
+}
+
+export function formatTrialRemaining(ms: number): string {
+  const totalMinutes = Math.max(1, Math.ceil(ms / 60_000));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours > 0) return `${hours}h ${minutes}m left`;
+  return `${minutes}m left`;
+}
+
+/** Unlocks a specific card back for 1 day (24 hours) via rewarded ad and equips it immediately. */
+export function grantCardBackTrial(itemId: string, durationMs = ONE_DAY_TRIAL_MS): DailyState {
+  const state = loadState();
+  if (state.unlockedCardBacks.includes(itemId)) {
+    state.selectedCardBack = itemId;
+    saveState(state);
+    return state;
+  }
+  const expiresAt = Date.now() + Math.max(60_000, durationMs);
+  const updated: DailyState = {
+    ...state,
+    trialCardBacks: {
+      ...(state.trialCardBacks || {}),
+      [itemId]: expiresAt,
+    },
+    selectedCardBack: itemId,
+  };
+  saveState(updated);
+  return updated;
+}
+
+/** Restores a freshly broken streak (+1 day) after watching a rewarded ad. */
+export function restoreBrokenStreak(): DailyState {
+  const state = loadState();
+  const today = getTodayStr();
+  const backup = state.brokenStreakBackup;
+  if (!backup || backup.brokenDate !== today || backup.previousStreak < 2) {
+    return state;
+  }
+  const updated: DailyState = {
+    ...state,
+    streakDay: backup.previousStreak + 1,
+    brokenStreakBackup: null,
+  };
+  saveState(updated);
+  return updated;
+}
+
+export interface MythicWeeklySet {
+  weekIndex: number;
+  cardBack: { id: string; name: string; description: string };
+  tableFelt: { id: string; name: string; description: string; previewGradient: string };
+}
+
+export const MYTHIC_WEEKLY_SETS: MythicWeeklySet[] = [
+  {
+    weekIndex: 0,
+    cardBack: {
+      id: 'mythic_solar',
+      name: 'Solar Phoenix',
+      description: 'Mythic molten gold crest & ember aura (24h Ad Exclusive)',
+    },
+    tableFelt: {
+      id: 'mythic_imperial',
+      name: 'Imperial Gold',
+      description: 'Mythic onyx & burnished gold velvet felt (24h Ad Exclusive)',
+      previewGradient: 'radial-gradient(circle at center, #2d2107 0%, #090602 100%)',
+    },
+  },
+  {
+    weekIndex: 1,
+    cardBack: {
+      id: 'mythic_aurora',
+      name: 'Celestial Aurora',
+      description: 'Mythic shimmering northern-lights prism back (24h Ad Exclusive)',
+    },
+    tableFelt: {
+      id: 'mythic_abyss',
+      name: 'Abyssal Aurora',
+      description: 'Mythic deep ocean teal & cosmic indigo felt (24h Ad Exclusive)',
+      previewGradient: 'radial-gradient(circle at center, #062f3b 0%, #020814 100%)',
+    },
+  },
+  {
+    weekIndex: 2,
+    cardBack: {
+      id: 'mythic_imperial',
+      name: 'Royal Sovereign',
+      description: 'Mythic midnight onyx & diamond filigree back (24h Ad Exclusive)',
+    },
+    tableFelt: {
+      id: 'mythic_crimson',
+      name: 'Crimson Manor',
+      description: 'Mythic deep ruby velvet felt backdrop (24h Ad Exclusive)',
+      previewGradient: 'radial-gradient(circle at center, #3b0812 0%, #0d0205 100%)',
+    },
+  },
+];
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+const MONDAY_ANCHOR_OFFSET_MS = 3 * 24 * 60 * 60 * 1000; // Jan 1, 1970 was Thursday -> +3d aligns Monday 00:00 UTC
+
+export function getCurrentMythicWeeklySet(now = Date.now()): MythicWeeklySet {
+  const weekNumber = Math.floor((now + MONDAY_ANCHOR_OFFSET_MS) / WEEK_MS);
+  const idx = ((weekNumber % MYTHIC_WEEKLY_SETS.length) + MYTHIC_WEEKLY_SETS.length) % MYTHIC_WEEKLY_SETS.length;
+  return MYTHIC_WEEKLY_SETS[idx];
+}
+
+export function getTimeUntilWeeklyResetText(now = Date.now()): string {
+  const elapsedInWeek = (now + MONDAY_ANCHOR_OFFSET_MS) % WEEK_MS;
+  const remainingMs = Math.max(60_000, WEEK_MS - elapsedInWeek);
+  const days = Math.floor(remainingMs / (24 * 60 * 60 * 1000));
+  const hours = Math.floor((remainingMs % (24 * 60 * 60 * 1000)) / (60 * 60 * 1000));
+  if (days > 0) return `${days}d ${hours}h`;
+  return `${Math.max(1, hours)}h`;
+}
+
+export function getTableFeltTrialRemainingMs(state: DailyState, itemId: string, now = Date.now()): number {
+  if ((state.unlockedTableFelts || ['emerald_green']).includes(itemId)) return 0;
+  const expiresAt = state.trialTableFelts?.[itemId] ?? 0;
+  return expiresAt > now ? expiresAt - now : 0;
+}
+
+export function isTableFeltAccessible(state: DailyState, itemId: string, now = Date.now()): boolean {
+  return (state.unlockedTableFelts || ['emerald_green']).includes(itemId) || getTableFeltTrialRemainingMs(state, itemId, now) > 0;
+}
+
+/** Unlocks a specific table felt for 1 day (24 hours) via rewarded ad and equips it immediately. */
+export function grantTableFeltTrial(itemId: string, durationMs = ONE_DAY_TRIAL_MS): DailyState {
+  const state = loadState();
+  const expiresAt = Date.now() + Math.max(60_000, durationMs);
+  const updated: DailyState = {
+    ...state,
+    trialTableFelts: {
+      ...(state.trialTableFelts || {}),
+      [itemId]: expiresAt,
+    },
+    selectedTableFelt: itemId,
+  };
+  saveState(updated);
+  return updated;
 }

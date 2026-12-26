@@ -10,6 +10,7 @@ import { Clipboard } from '@capacitor/clipboard';
 import { useVoiceChat } from '../hooks/useVoiceChat';
 import { hapticSelection, hapticMedium, hapticTap } from '../utils/haptics';
 import { soundEffects } from '../utils/soundEffects';
+import { getDailyState } from '../utils/dailySystem';
 import type { Client } from '@stomp/stompjs';
 import { GameIcon } from './GameIcon';
 import {
@@ -614,10 +615,10 @@ export const GameTable: React.FC<GameTableProps> = ({
     }, 2000);
   };
 
-  // Read once per component mount; these settings only change between games, never mid-game.
-  const selectedBack = useMemo(() => localStorage.getItem('selected_card_back') || 'classic', []);
+  // Read once per component mount; getDailyState() auto-prunes expired 24h trials before reading.
+  const selectedBack = useMemo(() => getDailyState().selectedCardBack || 'classic', []);
   const cardGlowEnabled = useMemo(() => localStorage.getItem('cardGlowEnabled') !== 'false', []);
-  const selectedFelt = useMemo(() => localStorage.getItem('selected_table_felt') || 'emerald_green', []);
+  const selectedFelt = useMemo(() => getDailyState().selectedTableFelt || 'emerald_green', []);
 
   // Trigger tutorial automatically when the match starts for the first time
   useEffect(() => {

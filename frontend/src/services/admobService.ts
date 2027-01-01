@@ -7,14 +7,14 @@ import {
   RewardAdPluginEvents,
 } from '@capacitor-community/admob';
 
-// Official Google AdMob Android test ad units used as safe defaults until real VITE_ADMOB_* env IDs are configured.
-const TEST_REWARDED_AD_ID = 'ca-app-pub-3940256099942544/5224354917';
+// Production Rewarded Ad Unit ID; Interstitial stays on Google's test ID until VITE_ADMOB_INTERSTITIAL_ID is configured.
+const DEFAULT_REWARDED_AD_ID = 'ca-app-pub-4716096601341962/2482000439';
 const TEST_INTERSTITIAL_AD_ID = 'ca-app-pub-3940256099942544/1033173712';
 
-const REWARDED_AD_ID = import.meta.env.VITE_ADMOB_REWARDED_ID || TEST_REWARDED_AD_ID;
+const REWARDED_AD_ID = import.meta.env.VITE_ADMOB_REWARDED_ID || DEFAULT_REWARDED_AD_ID;
 const INTERSTITIAL_AD_ID = import.meta.env.VITE_ADMOB_INTERSTITIAL_ID || TEST_INTERSTITIAL_AD_ID;
-const IS_TESTING_ADS =
-  !import.meta.env.VITE_ADMOB_REWARDED_ID || !import.meta.env.VITE_ADMOB_INTERSTITIAL_ID;
+const IS_TESTING_REWARDED = import.meta.env.DEV;
+const IS_TESTING_INTERSTITIAL = import.meta.env.DEV || !import.meta.env.VITE_ADMOB_INTERSTITIAL_ID;
 
 const INTERSTITIAL_COOLDOWN_MS = 90_000;
 const INTERSTITIAL_GAME_INTERVAL = 2;
@@ -38,7 +38,7 @@ export async function initializeAdMob(): Promise<boolean> {
   initPromise = (async () => {
     try {
       await AdMob.initialize({
-        initializeForTesting: IS_TESTING_ADS,
+        initializeForTesting: import.meta.env.DEV,
         maxAdContentRating: MaxAdContentRating.General,
         tagForChildDirectedTreatment: false,
         tagForUnderAgeOfConsent: false,
@@ -78,7 +78,7 @@ export async function prepareRewardedAd(): Promise<boolean> {
   try {
     await AdMob.prepareRewardVideoAd({
       adId: REWARDED_AD_ID,
-      isTesting: IS_TESTING_ADS,
+      isTesting: IS_TESTING_REWARDED,
       immersiveMode: true,
     });
     rewardedPrepared = true;
@@ -169,7 +169,7 @@ export async function prepareInterstitialAd(): Promise<boolean> {
   try {
     await AdMob.prepareInterstitial({
       adId: INTERSTITIAL_AD_ID,
-      isTesting: IS_TESTING_ADS,
+      isTesting: IS_TESTING_INTERSTITIAL,
       immersiveMode: true,
     });
     interstitialPrepared = true;

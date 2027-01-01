@@ -13,8 +13,8 @@ public class VersionController {
     @GetMapping
     public Map<String, Object> getVersion() {
         return Map.of(
-                "version", "1.9",
-                "versionCode", 44,
+                "version", "1.10",
+                "versionCode", 45,
                 "storeUrl", "https://play.google.com/store/apps/details?id=com.yuvina.app"
         );
     }

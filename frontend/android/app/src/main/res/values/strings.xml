@@ -4,6 +4,6 @@
     <string name="title_activity_main">Five Cards</string>
     <string name="package_name">com.yuvina.app</string>
     <string name="custom_url_scheme">com.yuvina.app</string>
-    <!-- Replace with your real AdMob Android App ID before releasing ads live -->
-    <string name="admob_app_id">ca-app-pub-3940256099942544~3347511713</string>
+    <!-- AdMob Android App ID -->
+    <string name="admob_app_id">ca-app-pub-4716096601341962~1497826482</string>
 </resources>

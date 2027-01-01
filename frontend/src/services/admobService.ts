@@ -7,14 +7,12 @@ import {
   RewardAdPluginEvents,
 } from '@capacitor-community/admob';
 
-// Production Rewarded Ad Unit ID; Interstitial stays on Google's test ID until VITE_ADMOB_INTERSTITIAL_ID is configured.
+// Production Rewarded Ad Unit ID for Five Cards; optional Interstitial ID via VITE_ADMOB_INTERSTITIAL_ID.
 const DEFAULT_REWARDED_AD_ID = 'ca-app-pub-4716096601341962/2482000439';
-const TEST_INTERSTITIAL_AD_ID = 'ca-app-pub-3940256099942544/1033173712';
 
 const REWARDED_AD_ID = import.meta.env.VITE_ADMOB_REWARDED_ID || DEFAULT_REWARDED_AD_ID;
-const INTERSTITIAL_AD_ID = import.meta.env.VITE_ADMOB_INTERSTITIAL_ID || TEST_INTERSTITIAL_AD_ID;
-const IS_TESTING_REWARDED = import.meta.env.DEV;
-const IS_TESTING_INTERSTITIAL = import.meta.env.DEV || !import.meta.env.VITE_ADMOB_INTERSTITIAL_ID;
+const INTERSTITIAL_AD_ID = import.meta.env.VITE_ADMOB_INTERSTITIAL_ID || '';
+const IS_TESTING_ADS = false;
 
 const INTERSTITIAL_COOLDOWN_MS = 90_000;
 const INTERSTITIAL_GAME_INTERVAL = 2;
@@ -38,7 +36,7 @@ export async function initializeAdMob(): Promise<boolean> {
   initPromise = (async () => {
     try {
       await AdMob.initialize({
-        initializeForTesting: import.meta.env.DEV,
+        initializeForTesting: IS_TESTING_ADS,
         maxAdContentRating: MaxAdContentRating.General,
         tagForChildDirectedTreatment: false,
         tagForUnderAgeOfConsent: false,
@@ -57,7 +55,9 @@ export async function initializeAdMob(): Promise<boolean> {
 
       // Warm up ad slots in the background
       void prepareRewardedAd();
-      void prepareInterstitialAd();
+      if (INTERSTITIAL_AD_ID) {
+        void prepareInterstitialAd();
+      }
       return true;
     } catch (err) {
       console.warn('[AdMob] Initialization failed:', err);
@@ -78,7 +78,7 @@ export async function prepareRewardedAd(): Promise<boolean> {
   try {
     await AdMob.prepareRewardVideoAd({
       adId: REWARDED_AD_ID,
-      isTesting: IS_TESTING_REWARDED,
+      isTesting: IS_TESTING_ADS,
       immersiveMode: true,
     });
     rewardedPrepared = true;
@@ -160,7 +160,7 @@ export async function showRewardedCoinAd(): Promise<{ rewarded: boolean; error?:
 }
 
 export async function prepareInterstitialAd(): Promise<boolean> {
-  if (!isNativeAdMobAvailable()) return false;
+  if (!isNativeAdMobAvailable() || !INTERSTITIAL_AD_ID) return false;
   if (localStorage.getItem('adsRemoved') === 'true') return false;
   const ready = await initializeAdMob();
   if (!ready) return false;
@@ -169,7 +169,7 @@ export async function prepareInterstitialAd(): Promise<boolean> {
   try {
     await AdMob.prepareInterstitial({
       adId: INTERSTITIAL_AD_ID,
-      isTesting: IS_TESTING_INTERSTITIAL,
+      isTesting: IS_TESTING_ADS,
       immersiveMode: true,
     });
     interstitialPrepared = true;
@@ -186,7 +186,7 @@ export async function prepareInterstitialAd(): Promise<boolean> {
  * respecting cooldowns and never interrupting mid-game or rewarded ad flows.
  */
 export async function maybeShowPostMatchInterstitial(isMultiplayer: boolean): Promise<void> {
-  if (!isNativeAdMobAvailable()) return;
+  if (!isNativeAdMobAvailable() || !INTERSTITIAL_AD_ID) return;
   if (localStorage.getItem('adsRemoved') === 'true') return;
   if (!navigator.onLine) return;
 
